@@ -55,8 +55,9 @@ describe('PlaylistStateService and route guards', () => {
     expect(state.tagFor('p-1')).toBe('720p · mp4');
     expect(state.tagFor('p-3')).toBeNull();
 
-    state.selectedIds.set([]);
+    // requests() always includes all chosen videos even while specific rows are ticked for Apply
     const reqs = state.requests();
+    expect(reqs).toHaveLength(9);
     expect(reqs.find((r) => r.item.id === 'p-1')!.settings.quality).toBe('720p');
     expect(reqs.find((r) => r.item.id === 'p-3')!.settings.quality).toBe('1080p');
   });

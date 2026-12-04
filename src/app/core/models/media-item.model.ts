@@ -8,6 +8,8 @@ export interface MediaItem {
   durationSec: number | null; // null = unknown / live
   channelName?: string;
   sizeBytes?: number | null; // estimate, changes with settings
+  /** Source video width / height (e.g. 16/9, 9/16). Missing = 16/9. */
+  aspectRatio?: number;
   /** Options actually available for THIS video. Missing = use FetchResult.catalog. */
   catalog?: DownloadOptionsCatalog;
 }

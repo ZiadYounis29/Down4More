@@ -7,8 +7,8 @@ import {
   MediaItem,
 } from '@core/models';
 import { FetchInfoService } from '@core/services/fetch-info.service';
+import { SettingsService } from '@core/services/settings.service';
 import {
-  defaultDownloadSettings,
   estimateSizeBytes,
   formatSize,
   sameSettings,
@@ -18,6 +18,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class PlaylistStateService {
   private readonly fetchInfo = inject(FetchInfoService);
+  private readonly prefs = inject(SettingsService);
 
   /** The guards guarantee a result before any page exists. */
   private readonly result = computed(() => {
@@ -49,7 +50,7 @@ export class PlaylistStateService {
 
   readonly isGlobal = computed(() => this.selectedIds().length === 0);
 
-  /** the rows Apply and Download act on */
+  /** the rows Apply acts on */
   readonly targetItems = computed(() => {
     if (this.isGlobal()) return this.chosenItems();
     const ids = new Set(this.selectedIds());
@@ -66,19 +67,19 @@ export class PlaylistStateService {
   });
 
   private defaultsFor(item: MediaItem): DownloadSettings {
-    return defaultDownloadSettings(this.catalogFor(item));
+    return this.prefs.defaultSettingsFor(this.catalogFor(item));
   }
 
   /** what the options panel currently shows (two-way bound to d4m-download-options) */
   readonly draft = linkedSignal<FetchResult, DownloadSettings>({
     source: this.result,
-    computation: (r) => defaultDownloadSettings(r.catalog),
+    computation: (r) => this.prefs.defaultSettingsFor(r.catalog),
   });
 
   /** the draft as it was the last time Apply was pressed */
   private readonly appliedDraft = linkedSignal<FetchResult, DownloadSettings>({
     source: this.result,
-    computation: (r) => defaultDownloadSettings(r.catalog),
+    computation: (r) => this.prefs.defaultSettingsFor(r.catalog),
   });
 
   /** settings stamped on a row by Apply. A missing id means the row still has default */
@@ -117,9 +118,9 @@ export class PlaylistStateService {
     this.appliedDraft.set(s);
   }
 
-  /** what Download sends: one request per target row, each with its own settings */
+  /** what Download sends: one request per chosen video, each with its own settings */
   requests(): DownloadRequest[] {
-    return this.targetItems().map((item) => ({ item, settings: this.settingsFor(item.id) }));
+    return this.chosenItems().map((item) => ({ item, settings: this.settingsFor(item.id) }));
   }
 
   /** text for the right side of the list header, built from the target rows */

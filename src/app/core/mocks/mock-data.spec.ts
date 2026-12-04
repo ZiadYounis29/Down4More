@@ -29,6 +29,12 @@ describe('mock-data', () => {
       videoFormats: ['mp4', 'mkv', 'webm'],
       audioFormats: ['mp3', 'm4a', 'opus', 'wav'],
       bitrates: [96, 128, 160, 192, 256, 320],
+      captions: [
+        { lang: 'en', label: 'English', auto: false },
+        { lang: 'en', label: 'English', auto: true },
+        { lang: 'ar', label: 'Arabic', auto: false },
+        { lang: 'es', label: 'Spanish', auto: true },
+      ],
     };
     expect(MOCK_CATALOG).toEqual(expected);
   });

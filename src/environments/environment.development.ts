@@ -2,6 +2,8 @@ import type { Routes } from '@angular/router';
 
 export const environment = {
   production: false,
+  useMockApi: true,
+  apiBaseUrl: '/api',
   devRoutes: [
     {
       path: 'dev',

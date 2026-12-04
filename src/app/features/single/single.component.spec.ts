@@ -102,4 +102,23 @@ describe('SingleComponent', () => {
     const err = fixture.nativeElement.querySelector('.single__error') as HTMLElement;
     expect(err.textContent).toContain("Couldn't start the download. Try again.");
   });
+
+  it('disables Frame Size and sends frameSize: null in audio-only mode', () => {
+    const fixture = TestBed.createComponent(SingleComponent);
+    fixture.detectChanges();
+
+    const fsBtn = fixture.nativeElement.querySelector('.a-framesize [role="switch"]') as HTMLButtonElement;
+    fsBtn.click();
+    fixture.detectChanges();
+
+    const pills = Array.from(fixture.nativeElement.querySelectorAll('d4m-video-audio-select button')) as HTMLButtonElement[];
+    pills.find((b) => b.textContent?.toLowerCase().includes('audio only'))?.click();
+    fixture.detectChanges();
+
+    expect(fsBtn.disabled).toBe(true);
+
+    const dlBtn = fixture.nativeElement.querySelector('.a-download button') as HTMLButtonElement;
+    dlBtn.click();
+    expect(downloadSpy.start.mock.calls[0][0][0].extras.frameSize).toBeNull();
+  });
 });

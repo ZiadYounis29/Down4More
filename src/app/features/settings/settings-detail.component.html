@@ -1,0 +1,324 @@
+<d4m-page-container size="md">
+  <h1 class="sd__title">{{ title() }}</h1>
+
+  @switch (section()) {
+    @case ('ytdlp') {
+      <div class="sd__rows">
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Installed version</span>
+            <span class="sd__hint">Current yt-dlp extractor build</span>
+          </div>
+          <div class="sd__version-actions">
+            <span class="sd__value">{{ prefs.ytdlpVersion() ?? 'Not connected' }}</span>
+            @if (prefs.ytdlpUpdateAvailable()) {
+              <button
+                type="button"
+                class="btn btn--primary btn--sm"
+                [disabled]="prefs.updatingYtdlp()"
+                (click)="prefs.updateYtdlpNow()"
+              >
+                Update to {{ prefs.latestYtdlpVersion() }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Release channel</span>
+            <span class="sd__hint">Switch to Nightly if a site recently broke on Stable</span>
+          </div>
+          <d4m-segmented-control
+            [value]="prefs.settings().ytdlpChannel"
+            (valueChange)="prefs.switchYtdlpChannel($event)"
+            [options]="channelOptions"
+            [disabled]="prefs.updatingYtdlp()"
+            label="yt-dlp release channel"
+          />
+        </div>
+
+        @if (prefs.ytdlpMessage(); as msg) {
+          <p class="sd__status" role="status">{{ msg }}</p>
+        }
+      </div>
+    }
+
+    @case ('defaults') {
+      <div class="sd__rows">
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Default media mode</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().defaultMode"
+            (valueChange)="prefs.update({ defaultMode: $event })"
+            [options]="modeOptions"
+            label="Default media mode"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Default quality</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().defaultQuality"
+            (valueChange)="prefs.update({ defaultQuality: $event })"
+            [options]="qualityOptions"
+            label="Default quality"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Default video format</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().defaultVideoFormat"
+            (valueChange)="prefs.update({ defaultVideoFormat: $event })"
+            [options]="videoFormatOptions"
+            label="Default video format"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Default audio format</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().defaultAudioFormat"
+            (valueChange)="prefs.update({ defaultAudioFormat: $event })"
+            [options]="audioFormatOptions"
+            label="Default audio format"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Default audio bitrate</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().defaultBitrate"
+            (valueChange)="prefs.update({ defaultBitrate: $event })"
+            [options]="bitrateOptions"
+            label="Default audio bitrate"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Default captions</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().defaultCaptions"
+            (valueChange)="prefs.update({ defaultCaptions: $event })"
+            [options]="defaultCaptionsOptions"
+            label="Default captions"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Separate .srt file by default</span>
+            <span class="sd__hint">Save captions alongside media instead of embedding</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [disabled]="prefs.settings().defaultCaptions === 'off'"
+            [attr.aria-checked]="prefs.settings().defaultCaptionsSeparate"
+            [attr.aria-pressed]="prefs.settings().defaultCaptionsSeparate"
+            (click)="prefs.update({ defaultCaptionsSeparate: !prefs.settings().defaultCaptionsSeparate })"
+          >
+            {{ prefs.settings().defaultCaptionsSeparate ? 'On' : 'Off' }}
+          </button>
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Frame Size open by default</span>
+            <span class="sd__hint">Auto-expand Frame Size on Single Download</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().defaultFrameSizeOpen"
+            [attr.aria-pressed]="prefs.settings().defaultFrameSizeOpen"
+            (click)="prefs.update({ defaultFrameSizeOpen: !prefs.settings().defaultFrameSizeOpen })"
+          >
+            {{ prefs.settings().defaultFrameSizeOpen ? 'On' : 'Off' }}
+          </button>
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Trim Video open by default</span>
+            <span class="sd__hint">Auto-expand Trim Video on Single Download</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().defaultTrimOpen"
+            [attr.aria-pressed]="prefs.settings().defaultTrimOpen"
+            (click)="prefs.update({ defaultTrimOpen: !prefs.settings().defaultTrimOpen })"
+          >
+            {{ prefs.settings().defaultTrimOpen ? 'On' : 'Off' }}
+          </button>
+        </div>
+      </div>
+    }
+
+    @case ('downloads') {
+      <div class="sd__rows">
+        <div class="sd__row sd__row--stack">
+          <div class="sd__info">
+            <span class="sd__label">Download folder</span>
+            <span class="sd__hint">Where finished videos and audio files are saved</span>
+          </div>
+          <input
+            type="text"
+            class="sd__input"
+            aria-label="Download folder"
+            [value]="prefs.settings().downloadDir"
+            (input)="onDownloadDirInput($event)"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Max concurrent downloads</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().maxConcurrent"
+            (valueChange)="prefs.update({ maxConcurrent: $event })"
+            [options]="concurrentOptions"
+            label="Max concurrent downloads"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Auto-retries</span>
+            <span class="sd__hint">Automatic retry count on network or rate-limit errors</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().autoRetries"
+            (valueChange)="prefs.update({ autoRetries: $event })"
+            [options]="retryOptions"
+            label="Auto-retries"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Speed limit</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().speedLimitKbps"
+            (valueChange)="prefs.update({ speedLimitKbps: $event })"
+            [options]="speedLimitOptions"
+            label="Speed limit"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Browser cookies (v2)</span>
+            <span class="sd__hint">For age-restricted or private videos when enabled in backend</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().cookiesBrowser"
+            (valueChange)="prefs.update({ cookiesBrowser: $event })"
+            [options]="cookiesOptions"
+            label="Browser cookies"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Existing filename conflict</span>
+          </div>
+          <d4m-select
+            [value]="prefs.settings().collisionMode"
+            (valueChange)="prefs.update({ collisionMode: $event })"
+            [options]="collisionOptions"
+            label="Existing filename conflict"
+          />
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Keep partial (.part) files on failure</span>
+            <span class="sd__hint">Allows failed downloads to resume instead of restarting</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().keepPartOnFail"
+            [attr.aria-pressed]="prefs.settings().keepPartOnFail"
+            (click)="prefs.update({ keepPartOnFail: !prefs.settings().keepPartOnFail })"
+          >
+            {{ prefs.settings().keepPartOnFail ? 'On' : 'Off' }}
+          </button>
+        </div>
+      </div>
+    }
+
+    @case ('notifications') {
+      <div class="sd__rows">
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Notify when download finishes</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().notifyOnComplete"
+            [attr.aria-pressed]="prefs.settings().notifyOnComplete"
+            (click)="toggleNotification('notifyOnComplete')"
+          >
+            {{ prefs.settings().notifyOnComplete ? 'On' : 'Off' }}
+          </button>
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Notify on download error</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().notifyOnError"
+            [attr.aria-pressed]="prefs.settings().notifyOnError"
+            (click)="toggleNotification('notifyOnError')"
+          >
+            {{ prefs.settings().notifyOnError ? 'On' : 'Off' }}
+          </button>
+        </div>
+
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Completion sound</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().playSound"
+            [attr.aria-pressed]="prefs.settings().playSound"
+            (click)="prefs.update({ playSound: !prefs.settings().playSound })"
+          >
+            {{ prefs.settings().playSound ? 'On' : 'Off' }}
+          </button>
+        </div>
+      </div>
+    }
+  }
+</d4m-page-container>

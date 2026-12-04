@@ -27,7 +27,12 @@ export class NavigationService {
 
   /** Navigate back to the previous step in the download-setup flow, or fallback. */
   back(fallback = '/'): void {
-    if (!FLOW_ROUTES.includes(this.cleanUrl(this.router.url))) {
+    const current = this.cleanUrl(this.router.url);
+    if (current.startsWith('/settings/')) {
+      this.router.navigateByUrl('/settings');
+      return;
+    }
+    if (!FLOW_ROUTES.includes(current)) {
       this.returnToFlow();
       return;
     }

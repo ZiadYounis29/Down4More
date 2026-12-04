@@ -34,7 +34,7 @@ export class NavBarComponent {
 
   protected onNavClick(item: NavItem, event: Event): void {
     const current = this.router.url.split('?')[0].split('#')[0] || '/';
-    if (current === item.path) {
+    if (current === item.path || current.startsWith(`${item.path}/`)) {
       event.preventDefault();
       this.nav.returnToFlow();
     }

@@ -22,6 +22,7 @@ describe('NavBarComponent', () => {
           { path: 'downloads', component: HostComponent },
           { path: 'history', component: HostComponent },
           { path: 'settings', component: HostComponent },
+          { path: 'settings/:section', component: HostComponent },
         ]),
         { provide: NavigationService, useValue: mockNav },
       ],
@@ -60,5 +61,16 @@ describe('NavBarComponent', () => {
     expect(btn.getAttribute('aria-label')).toBe(
       after === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
     );
+  });
+
+  it('calls returnToFlow when clicking Settings while on a /settings/:section sub-page', async () => {
+    mockNav.returnToFlow.mockClear();
+    const harness = await RouterTestingHarness.create('/settings/defaults');
+    const settingsLink = Array.from(
+      harness.routeNativeElement!.querySelectorAll('a.nl'),
+    ).find((a) => a.textContent?.trim() === 'Settings') as HTMLAnchorElement;
+
+    settingsLink.click();
+    expect(mockNav.returnToFlow).toHaveBeenCalledTimes(1);
   });
 });

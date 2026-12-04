@@ -39,4 +39,22 @@ describe('defaultDownloadSettings', () => {
   it('defaults captions to disabled', () => {
     expect(defaultDownloadSettings(CATALOG).captions).toEqual({ enabled: false, separateFile: false });
   });
+
+  it('applies user-configured defaults clamped to the catalog', () => {
+    const res = defaultDownloadSettings(CATALOG, {
+      mode: 'audio-only',
+      quality: '720p',
+      audioFormat: 'opus',
+      bitrate: 320,
+      captions: 'en',
+      captionsSeparate: false,
+    });
+    expect(res).toEqual({
+      mode: 'audio-only',
+      quality: null,
+      format: 'opus',
+      bitrate: 320,
+      captions: { enabled: true, separateFile: true },
+    });
+  });
 });

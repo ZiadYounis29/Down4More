@@ -67,9 +67,20 @@ export function applyOptionRules(
 
   // ── Captions ───────────────────────────────────────────────────────────────
   if (!result.captions.enabled) {
-    result.captions.separateFile = false;
-  } else if (mode === 'audio-only') {
-    result.captions.separateFile = true;
+    result.captions = { enabled: false, separateFile: false };
+  } else {
+    const tracks = catalog.captions;
+    if (tracks?.length) {
+      const matched = tracks.find(
+        (t) => t.lang === result.captions.lang && Boolean(t.auto) === Boolean(result.captions.auto),
+      );
+      const chosen = matched ?? tracks[0];
+      result.captions.lang = chosen.lang;
+      result.captions.auto = chosen.auto;
+    }
+    if (mode === 'audio-only') {
+      result.captions.separateFile = true;
+    }
   }
 
   return result;

@@ -1,8 +1,16 @@
 export type MediaMode = 'video+audio' | 'audio-only' | 'video-only';
 
+export interface CaptionTrack {
+  lang: string;
+  label: string;
+  auto: boolean;
+}
+
 export interface CaptionSettings {
   enabled: boolean;
   separateFile: boolean;
+  lang?: string;
+  auto?: boolean;
 }
 
 export interface DownloadSettings {
@@ -19,4 +27,6 @@ export interface DownloadOptionsCatalog {
   audioFormats: string[];
   /** Exact kbps values actually available, ascending (replaces { min, max, step }). */
   bitrates: number[];
+  /** Available caption tracks (written/manual + auto-generated). */
+  captions?: CaptionTrack[];
 }

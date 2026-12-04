@@ -166,4 +166,21 @@ describe('FrameSizeComponent', () => {
       height: 0.5,
     });
   });
+
+  it('adapts preview size and crop math to a portrait sourceAspect (9:16)', () => {
+    fixture.componentRef.setInput('open', true);
+    fixture.componentRef.setInput('sourceAspect', 9 / 16);
+    fixture.detectChanges();
+
+    const preview = fixture.nativeElement.querySelector('.fs__preview') as HTMLElement;
+    expect(preview.style.width).toBe('68px');
+
+    const pills = Array.from(fixture.nativeElement.querySelectorAll('button.fs__pill')) as HTMLButtonElement[];
+    pills.find((b) => b.textContent?.trim() === '16:9')?.click();
+    fixture.detectChanges();
+
+    const crop = fixture.componentInstance.value().crop!;
+    expect(crop.width).toBe(1);
+    expect(crop.height).toBeCloseTo((9 / 16) / (16 / 9), 3);
+  });
 });

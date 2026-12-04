@@ -4,7 +4,7 @@
     <d4m-select
       [value]="captionChoice()"
       (valueChange)="onCaptionChange($event)"
-      [options]="boolOptions"
+      [options]="captionOptions()"
       [disabled]="disabled()"
       label="Caption"
     />

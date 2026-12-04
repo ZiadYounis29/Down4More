@@ -8,6 +8,7 @@
     <d4m-captions
       [value]="settings().captions"
       (valueChange)="onCaptions($event)"
+      [tracks]="catalog().captions ?? []"
       [disabled]="disabled()"
       [lockSeparate]="audioOnly()"
     />

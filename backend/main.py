@@ -1,0 +1,75 @@
+"""FastAPI application entrypoint and dependency wiring for Down4More."""
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from .api import (
+    DownloadStreamHub,
+    downloads_router,
+    fetch_router,
+    history_router,
+    settings_router,
+)
+from .core import DEFAULT_DB_PATH, Database
+from .schemas import ExtractorService, QueueManagerService
+
+CORS_ORIGINS = [
+    'http://localhost:4200',   # Angular dev server
+    'http://127.0.0.1:4200',
+    'capacitor://localhost',   # Capacitor iOS/Android
+    'http://localhost',        # Capacitor Android WebView
+]
+
+
+def create_app(
+    *,
+    db: Database | None = None,
+    extractor: ExtractorService | None = None,
+    queue_manager: QueueManagerService | None = None,
+) -> FastAPI:
+    """Build the FastAPI app with injectable services for clean testing and integration."""
+    stream_hub = DownloadStreamHub()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        owns_db = db is None
+        database = db or Database(os.environ.get('DOWN4MORE_DB_PATH', DEFAULT_DB_PATH))
+        app.state.db = database
+        database.recover_interrupted()
+        yield
+        if owns_db:
+            database.close()
+
+    app = FastAPI(title='Down4More Backend', version='0.1.0', lifespan=lifespan)
+    app.state.db = db
+    app.state.extractor = extractor
+    app.state.queue_manager = queue_manager
+    app.state.stream_hub = stream_hub
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=['*'],
+        allow_headers=['*'],
+    )
+
+    app.include_router(fetch_router)
+    app.include_router(downloads_router)
+    app.include_router(history_router)
+    app.include_router(settings_router)
+
+    @app.get('/api/health')
+    def health() -> dict[str, str]:
+        return {'status': 'ok'}
+
+    return app
+
+
+app = create_app()

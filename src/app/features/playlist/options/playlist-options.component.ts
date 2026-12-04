@@ -40,7 +40,7 @@ export class PlaylistOptionsComponent {
   protected readonly downloadButtons = computed<NavButton[]>(() => [
     {
       ...navDownload(),
-      label: `Download (${this.state.targetItems().length})`,
+      label: `Download (${this.state.chosenItems().length})`,
       loading: this.starting(),
     },
   ]);

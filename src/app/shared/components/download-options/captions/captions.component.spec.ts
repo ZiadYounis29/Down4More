@@ -49,4 +49,27 @@ describe('CaptionsComponent', () => {
     expect(sels[1].value).toBe('1');
     expect(sels[1].disabled).toBe(true);
   });
+
+  it('lists off plus available caption tracks (written and auto) and selects track details', () => {
+    fixture.componentRef.setInput('tracks', [
+      { lang: 'en', label: 'English', auto: false },
+      { lang: 'en', label: 'English', auto: true },
+    ]);
+    fixture.detectChanges();
+
+    const sels = fixture.nativeElement.querySelectorAll('select') as NodeListOf<HTMLSelectElement>;
+    const labels = Array.from(sels[0].options).map((o) => o.textContent?.trim());
+    expect(labels).toEqual(['off', 'English', 'English (auto)']);
+
+    sels[0].value = '2'; // English (auto)
+    sels[0].dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.value()).toEqual({
+      enabled: true,
+      separateFile: false,
+      lang: 'en',
+      auto: true,
+    });
+  });
 });

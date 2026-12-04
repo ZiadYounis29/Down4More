@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, input, model } from '@angular/core';
 import { PanelComponent } from '@shared/ui/panel';
-import type { DownloadOptionsCatalog, DownloadSettings, MediaMode } from '@core/models';
+import type { CaptionSettings, DownloadOptionsCatalog, DownloadSettings, MediaMode } from '@core/models';
 import { VideoAudioSelectComponent } from './video-audio-select';
 import { QualityComponent } from './quality';
 import { FormatComponent } from './format';
@@ -86,7 +86,7 @@ export class DownloadOptionsComponent {
     this.patch({ bitrate: v });
   }
 
-  protected onCaptions(v: { enabled: boolean; separateFile: boolean }): void {
+  protected onCaptions(v: CaptionSettings): void {
     this.patch({ captions: v });
   }
 }

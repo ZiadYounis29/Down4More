@@ -56,6 +56,7 @@ export class SingleComponent {
     const trimValid = !this.trimOn() || this.segments().every((s) => s.startSec < s.endSec);
     const fs = this.frameSize();
     const frameValid =
+      this.settings().mode === 'audio-only' ||
       !this.frameSizeOn() ||
       fs.aspect !== 'custom' ||
       ((fs.customW ?? 0) > 0 && (fs.customH ?? 0) > 0);
@@ -93,7 +94,7 @@ export class SingleComponent {
       extras: {
         fileName: `${base}.${s.format}`,
         trim: this.trimOn() && this.segments().length > 0 ? this.segments() : null,
-        frameSize: this.frameSizeOn() ? this.frameSize() : null,
+        frameSize: s.mode !== 'audio-only' && this.frameSizeOn() ? this.frameSize() : null,
       },
     };
   }

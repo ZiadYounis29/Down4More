@@ -7,6 +7,7 @@
 // --- Light theme (default) ---
 :root,
 :root[data-theme='light'] {
+  color-scheme: light;
   // Colour tokens (4.2)
   --color-bg: #FDF0F0;
   --color-surface: #FFFFFF;
@@ -77,6 +78,7 @@
 
 // --- Dark theme ---
 :root[data-theme='dark'] {
+  color-scheme: dark;
   // Colour tokens (4.2)
   --color-bg: #111418;
   --color-surface: #1A1F26;
@@ -136,6 +138,7 @@
 // --- System preference fallback ---
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    color-scheme: dark;
     --color-bg: #111418;
     --color-surface: #1A1F26;
     --color-text: #E6EAF0;
@@ -200,9 +203,29 @@
 
 html {
   zoom: 1.2;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 
   @include compact {
     zoom: 1;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: var(--radius-pill);
+
+  &:hover {
+    background: var(--color-text-muted);
   }
 }
 

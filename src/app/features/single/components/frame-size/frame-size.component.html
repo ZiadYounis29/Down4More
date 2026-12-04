@@ -5,6 +5,8 @@
         <div
           #preview
           class="fs__preview"
+          [style.width.px]="previewWidthPx()"
+          [style.aspect-ratio]="safeSourceAspect()"
           [class.fs__preview--blur]="value().fill === 'blur'"
           [class.fs__preview--black]="value().fill === 'black'"
           [class.fs__preview--crop]="value().fill === 'crop'"

@@ -1,0 +1,22 @@
+<d4m-page-container size="md">
+  <div class="st__brand">
+    <d4m-logo variant="wordmark" />
+  </div>
+  <h1 class="st__title">Settings</h1>
+
+  <div class="st__list" role="list">
+    @for (cat of categories(); track cat.id) {
+      <a class="st__row" [routerLink]="['/settings', cat.id]" role="listitem">
+        <span class="st__icon" aria-hidden="true">
+          <d4m-icon [name]="cat.icon" [size]="18" />
+        </span>
+        <span class="st__text">
+          <span class="st__name">{{ cat.title }}</span>
+          <span class="st__desc">{{ cat.description }}</span>
+        </span>
+        <span class="st__summary">{{ cat.summary }}</span>
+        <d4m-icon class="st__chev" name="chevron-right" [size]="18" />
+      </a>
+    }
+  </div>
+</d4m-page-container>

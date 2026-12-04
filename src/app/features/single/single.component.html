@@ -23,6 +23,8 @@
       [(open)]="frameSizeOn"
       [(value)]="frameSize"
       [thumbnailUrl]="item().thumbnailUrl"
+      [sourceAspect]="item().aspectRatio ?? 16 / 9"
+      [disabled]="settings().mode === 'audio-only'"
     />
 
     <d4m-trim-video

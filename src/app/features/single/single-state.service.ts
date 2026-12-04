@@ -1,12 +1,14 @@
 import { computed, inject, Injectable, linkedSignal } from '@angular/core';
 import { DownloadSettings, FetchResult, FrameSizeSettings, TrimSegment } from '@core/models';
 import { FetchInfoService } from '@core/services/fetch-info.service';
+import { SettingsService } from '@core/services/settings.service';
 import { defaultDownloadSettings, sanitizeName } from '@core/utils';
 import { defaultFrameSizeSettings } from './components/frame-size';
 
 @Injectable({ providedIn: 'root' })
 export class SingleStateService {
   private readonly fetchInfo = inject(FetchInfoService);
+  private readonly prefs = inject(SettingsService);
 
   private readonly result = computed(() => this.fetchInfo.lastResult()!);
   readonly item = computed(() => this.result().items[0]);
@@ -14,7 +16,7 @@ export class SingleStateService {
 
   readonly settings = linkedSignal<FetchResult, DownloadSettings>({
     source: this.result,
-    computation: (r) => defaultDownloadSettings(r.items[0].catalog ?? r.catalog),
+    computation: (r) => this.prefs.defaultSettingsFor(r.items[0].catalog ?? r.catalog),
   });
 
   readonly fileName = linkedSignal<FetchResult, string>({
@@ -24,7 +26,7 @@ export class SingleStateService {
 
   readonly frameSizeOn = linkedSignal<FetchResult, boolean>({
     source: this.result,
-    computation: () => false,
+    computation: () => this.prefs.settings().defaultFrameSizeOpen,
   });
 
   readonly frameSize = linkedSignal<FetchResult, FrameSizeSettings>({
@@ -34,7 +36,7 @@ export class SingleStateService {
 
   readonly trimOn = linkedSignal<FetchResult, boolean>({
     source: this.result,
-    computation: () => false,
+    computation: () => this.prefs.settings().defaultTrimOpen,
   });
 
   readonly segments = linkedSignal<FetchResult, TrimSegment[]>({

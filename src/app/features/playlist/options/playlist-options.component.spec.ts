@@ -44,7 +44,7 @@ describe('PlaylistOptionsComponent', () => {
 
     state.selectedIds.set(['p-4']);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Download (1)');
+    expect(fixture.nativeElement.textContent).toContain('Download (9)');
     const qualityOpts = Array.from(
       fixture.nativeElement.querySelectorAll('d4m-quality select option'),
     ).map((o) => (o as HTMLOptionElement).textContent?.trim());
@@ -79,7 +79,10 @@ describe('PlaylistOptionsComponent', () => {
 
     dlBtn.click();
     expect(downloadSpy.start).toHaveBeenCalledTimes(1);
-    expect(downloadSpy.start.mock.calls[0][0]).toHaveLength(2);
+    const reqs = downloadSpy.start.mock.calls[0][0];
+    expect(reqs).toHaveLength(9);
+    expect(reqs.find((r: { item: { id: string } }) => r.item.id === 'p-4').settings.format).toBe('mp3');
+    expect(reqs.find((r: { item: { id: string } }) => r.item.id === 'p-1').settings.format).toBe('mp4');
     expect(routerSpy.navigate).toHaveBeenCalledWith(['/downloads']);
   });
 

@@ -15,8 +15,10 @@ import { TogglePanelComponent } from '../toggle-panel';
 export type FillType = FrameSizeSettings['fill'];
 export type AspectPreset = FrameSizeSettings['aspect'];
 
-const SOURCE_ASPECT = 16 / 9;
+const DEFAULT_SOURCE_ASPECT = 16 / 9;
 const MIN_CROP_SIZE = 0.15;
+const PREVIEW_MAX_W = 184;
+const PREVIEW_MAX_H = 120;
 
 export type EdgeHandle = 'n' | 's' | 'e' | 'w';
 export type CornerHandle = 'nw' | 'ne' | 'sw' | 'se';
@@ -49,19 +51,19 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-function ratioFromCrop(crop: FrameCropRegion): { customW: number; customH: number } {
-  const ratio = (crop.width * SOURCE_ASPECT) / Math.max(0.01, crop.height);
+function ratioFromCrop(crop: FrameCropRegion, sourceAspect: number): { customW: number; customH: number } {
+  const ratio = (crop.width * sourceAspect) / Math.max(0.01, crop.height);
   if (ratio >= 1) {
     return { customW: round1(ratio * 9), customH: 9 };
   }
   return { customW: 9, customH: round1(9 / ratio) };
 }
 
-function fitCropForRatio(ratio: number | null): FrameCropRegion {
+function fitCropForRatio(ratio: number | null, sourceAspect: number): FrameCropRegion {
   if (!ratio || ratio <= 0) {
     return { x: 0, y: 0, width: 1, height: 1 };
   }
-  const rel = ratio / SOURCE_ASPECT;
+  const rel = ratio / sourceAspect;
   const width = rel >= 1 ? 1 : round4(rel);
   const height = rel >= 1 ? round4(1 / rel) : 1;
   return {
@@ -93,7 +95,17 @@ export class FrameSizeComponent {
   readonly open = model(false);
   readonly value = model<FrameSizeSettings>(defaultFrameSizeSettings());
   readonly thumbnailUrl = input<string | null>(null);
+  readonly sourceAspect = input<number>(DEFAULT_SOURCE_ASPECT);
   readonly disabled = input(false);
+
+  protected readonly safeSourceAspect = computed(() => {
+    const r = this.sourceAspect();
+    return Number.isFinite(r) && r > 0 ? r : DEFAULT_SOURCE_ASPECT;
+  });
+
+  protected readonly previewWidthPx = computed(() =>
+    Math.round(Math.min(PREVIEW_MAX_W, PREVIEW_MAX_H * this.safeSourceAspect())),
+  );
 
   private readonly previewRef = viewChild<ElementRef<HTMLElement>>('preview');
   protected readonly dragging = signal<DragMode | null>(null);
@@ -121,15 +133,17 @@ export class FrameSizeComponent {
   }
 
   protected setAspect(aspect: AspectPreset): void {
+    const srcAspect = this.safeSourceAspect();
     this.value.update((v) => {
       const ratio = this.resolveRatio(aspect, v.customW, v.customH);
-      return { ...v, aspect, crop: fitCropForRatio(ratio) };
+      return { ...v, aspect, crop: fitCropForRatio(ratio, srcAspect) };
     });
   }
 
   protected onCustomChange(dim: 'customW' | 'customH', event: Event): void {
     const raw = Number((event.target as HTMLInputElement).value);
     const num = Number.isFinite(raw) && raw > 0 ? round1(raw) : undefined;
+    const srcAspect = this.safeSourceAspect();
     this.value.update((v) => {
       const nextW = dim === 'customW' ? num : v.customW;
       const nextH = dim === 'customH' ? num : v.customH;
@@ -138,7 +152,7 @@ export class FrameSizeComponent {
         ...v,
         aspect: 'custom',
         [dim]: num,
-        crop: fitCropForRatio(ratio),
+        crop: fitCropForRatio(ratio, srcAspect),
       };
     });
   }
@@ -260,7 +274,7 @@ export class FrameSizeComponent {
     }
 
     const nextCrop: FrameCropRegion = { x, y, width, height };
-    const { customW, customH } = ratioFromCrop(nextCrop);
+    const { customW, customH } = ratioFromCrop(nextCrop, this.safeSourceAspect());
     this.value.update((v) => ({
       ...v,
       aspect: 'custom',
