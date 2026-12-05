@@ -1,10 +1,729 @@
-"""Starter test file for Person 3 (backend/downloader/)."""
+"""Tests for Person 3 (backend/downloader/).
+
+Covers the settings resolver, yt-dlp runner helpers, ffmpeg processor helpers,
+and the DownloadQueueManager control actions. Pure functions are unit-tested
+directly; the queue manager is tested against an in-memory SQLite database with
+``run_download``/``process_media`` monkeypatched so no network or ffmpeg is
+required.
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from typing import Callable
+
+import pytest
+import yt_dlp
 
 from backend.core.db import Database
 from backend.downloader import DownloadQueueManager
+from backend.downloader.processor import (
+    _build_filename,
+    _collision_free_path,
+    _even,
+    _sanitize_filename,
+    _target_aspect,
+)
+from backend.downloader.resolver import resolve_settings
+from backend.downloader.runner import (
+    DownloadCancelled,
+    DownloadPaused,
+    _format_selector,
+    _merge_trim_segments,
+    _quality_height,
+)
+from backend.schemas import (
+    AppSettings,
+    CaptionSettings,
+    DownloadItem,
+    DownloadOptionsCatalog,
+    DownloadRequest,
+    DownloadSettings,
+    FrameSizeSettings,
+    MediaItem,
+    SingleExtras,
+    TrimSegment,
+)
 
 
-def test_queue_manager_can_be_instantiated() -> None:
+# --------------------------------------------------------------------------- #
+# resolver.py
+# --------------------------------------------------------------------------- #
+
+_FULL_CATALOG = DownloadOptionsCatalog(
+    qualities=['2160p', '1440p', '1080p', '720p', '480p', '360p'],
+    videoFormats=['mp4', 'mkv', 'webm'],
+    audioFormats=['mp3', 'm4a', 'opus', 'wav'],
+    bitrates=[96, 128, 160, 192, 256, 320],
+    captions=[
+        # type: ignore[arg-type]  (CaptionTrack is a pydantic model)
+        __import__('backend.schemas', fromlist=['CaptionTrack']).CaptionTrack(
+            lang='en', label='English', auto=False
+        ),
+        __import__('backend.schemas', fromlist=['CaptionTrack']).CaptionTrack(
+            lang='en', label='English (auto)', auto=True
+        ),
+    ],
+)
+
+
+def _settings(**kwargs) -> DownloadSettings:
+    base = dict(
+        mode='video+audio',
+        quality='1080p',
+        format='mp4',
+        bitrate=192,
+        captions=CaptionSettings(),
+    )
+    base.update(kwargs)
+    return DownloadSettings(**base)
+
+
+def test_resolver_keeps_exact_quality_and_bitrate_and_format() -> None:
+    resolved = resolve_settings(_settings(), _FULL_CATALOG)
+    assert resolved.quality == '1080p'
+    assert resolved.bitrate == 192
+    assert resolved.format == 'mp4'
+
+
+def test_resolver_nearest_lower_quality() -> None:
+    catalog = DownloadOptionsCatalog(
+        qualities=['1080p', '720p'],
+        videoFormats=['mp4'],
+        audioFormats=['mp3'],
+        bitrates=[128, 192],
+    )
+    resolved = resolve_settings(
+        DownloadSettings(mode='video+audio', quality='2160p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        catalog,
+    )
+    assert resolved.quality == '1080p'
+
+
+def test_resolver_none_lower_picks_lowest_above() -> None:
+    catalog = DownloadOptionsCatalog(
+        qualities=['720p', '1080p'],
+        videoFormats=['mp4'],
+        audioFormats=['mp3'],
+        bitrates=[128, 192],
+    )
+    resolved = resolve_settings(
+        DownloadSettings(mode='video+audio', quality='360p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        catalog,
+    )
+    assert resolved.quality == '720p'
+
+
+def test_resolver_nearest_bitrate() -> None:
+    resolved = resolve_settings(
+        _settings(bitrate=200), _FULL_CATALOG
+    )
+    assert resolved.bitrate == 192
+
+
+def test_resolver_invalid_format_reset_to_first_valid() -> None:
+    resolved = resolve_settings(
+        _settings(format='avi'), _FULL_CATALOG
+    )
+    assert resolved.format == 'mp4'
+
+
+def test_resolver_audio_only_quality_and_bitrate_none() -> None:
+    resolved = resolve_settings(
+        DownloadSettings(mode='audio-only', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        _FULL_CATALOG,
+    )
+    assert resolved.quality is None
+    assert resolved.bitrate == 192
+    assert resolved.format in _FULL_CATALOG.audioFormats
+
+
+def test_resolver_video_only_bitrate_none() -> None:
+    resolved = resolve_settings(
+        DownloadSettings(mode='video-only', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        _FULL_CATALOG,
+    )
+    assert resolved.bitrate is None
+
+
+def test_resolver_captions_exact_match_kept() -> None:
+    resolved = resolve_settings(
+        DownloadSettings(
+            mode='video+audio', quality='1080p', format='mp4', bitrate=192,
+            captions=CaptionSettings(enabled=True, separateFile=False, lang='en', auto=False),
+        ),
+        _FULL_CATALOG,
+    )
+    assert resolved.captions.enabled is True
+    assert resolved.captions.auto is False
+
+
+def test_resolver_captions_manual_auto_swap() -> None:
+    catalog = DownloadOptionsCatalog(
+        qualities=['1080p'],
+        videoFormats=['mp4'],
+        audioFormats=['mp3'],
+        bitrates=[128],
+        captions=[
+            __import__('backend.schemas', fromlist=['CaptionTrack']).CaptionTrack(
+                lang='en', label='English', auto=False
+            ),
+        ],
+    )
+    resolved = resolve_settings(
+        DownloadSettings(
+            mode='video+audio', quality='1080p', format='mp4', bitrate=192,
+            captions=CaptionSettings(enabled=True, separateFile=False, lang='en', auto=True),
+        ),
+        catalog,
+    )
+    assert resolved.captions.enabled is True
+    assert resolved.captions.auto is False
+
+
+def test_resolver_captions_not_found_disabled_without_failing() -> None:
+    resolved = resolve_settings(
+        DownloadSettings(
+            mode='video+audio', quality='1080p', format='mp4', bitrate=192,
+            captions=CaptionSettings(enabled=True, separateFile=False, lang='fr', auto=False),
+        ),
+        _FULL_CATALOG,
+    )
+    assert resolved.captions.enabled is False
+    assert resolved.captions.separateFile is False
+
+
+def test_resolver_audio_only_captions_force_separate_file() -> None:
+    resolved = resolve_settings(
+        DownloadSettings(
+            mode='audio-only', quality=None, format='mp3', bitrate=192,
+            captions=CaptionSettings(enabled=True, separateFile=False, lang='en', auto=False),
+        ),
+        _FULL_CATALOG,
+    )
+    assert resolved.captions.enabled is True
+    assert resolved.captions.separateFile is True
+
+
+# --------------------------------------------------------------------------- #
+# runner.py helpers
+# --------------------------------------------------------------------------- #
+
+def test_runner_merge_trim_segments_sorts_and_merges() -> None:
+    segs = [
+        TrimSegment(startSec=10, endSec=20),
+        TrimSegment(startSec=5, endSec=15),
+        TrimSegment(startSec=30, endSec=40),
+    ]
+    merged = _merge_trim_segments(segs)
+    assert len(merged) == 2
+    assert merged[0] == TrimSegment(startSec=5, endSec=20)
+    assert merged[1] == TrimSegment(startSec=30, endSec=40)
+
+
+def test_runner_merge_trim_empty() -> None:
+    assert _merge_trim_segments([]) == []
+
+
+def test_runner_format_selector() -> None:
+    assert _format_selector('video+audio', '1080p') == 'bestvideo[height<=1080]+bestaudio/best[height<=1080]'
+    assert _format_selector('video-only', '720p') == 'bestvideo[height<=720]'
+    assert _format_selector('audio-only', None) == 'bestaudio/best'
+
+
+def test_runner_quality_height() -> None:
+    assert _quality_height('1080p') == 1080
+    assert _quality_height(None) is None
+
+
+def test_runner_download_paused_and_cancelled_exceptions() -> None:
+    assert issubclass(DownloadPaused, Exception)
+    assert issubclass(DownloadCancelled, Exception)
+
+
+# --------------------------------------------------------------------------- #
+# runner.py — settings integration (checklist item 3)
+# --------------------------------------------------------------------------- #
+
+def test_runner_applies_speed_limit_as_ratelimit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """speedLimitKbps (kbps) -> ratelimit = speedLimitKbps * 1024 (bytes/sec)."""
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            captured.update(opts)
+
+        def download(self, urls: list[str]) -> None:
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr('yt_dlp.YoutubeDL', FakeYDL)
+
+    from backend.downloader.runner import run_download
+    from backend.schemas import AppSettings, CaptionSettings, DownloadOptionsCatalog, DownloadSettings, MediaItem
+
+    item = DownloadItem(
+        id='t1', url='https://youtube.com/watch?v=t1', title='Test',
+        status='queued', progress=0, downloadedBytes=0, totalBytes=None,
+        speedBps=None, etaSec=None,
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        priority=1,
+    )
+    settings = AppSettings(
+        downloadDir='/tmp/dl', maxConcurrent=3, defaultQuality='1080p',
+        defaultFormat='mp4', speedLimitKbps=512, autoRetries=0,
+        collisionMode='rename', keepPartOnFail=True, cookiesBrowser='none',
+    )
+    run_download(item=item, extras=None, settings=settings, temp_dir=Path('/tmp'),
+                 pause_event=threading.Event(), cancel_event=threading.Event(),
+                 on_progress=lambda _i: None)
+    assert captured.get('ratelimit') == 512 * 1024, captured
+
+
+def test_runner_applies_cookies_browser_v2_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """cookiesBrowser != 'none' -> cookiesfrombrowser tuple in ydl_opts."""
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            captured.update(opts)
+
+        def download(self, urls: list[str]) -> None:
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr('yt_dlp.YoutubeDL', FakeYDL)
+
+    from backend.downloader.runner import run_download
+    from backend.schemas import AppSettings, CaptionSettings, DownloadSettings, MediaItem
+
+    item = DownloadItem(
+        id='t2', url='https://youtube.com/watch?v=t2', title='Test',
+        status='queued', progress=0, downloadedBytes=0, totalBytes=None,
+        speedBps=None, etaSec=None,
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        priority=1,
+    )
+    settings = AppSettings(
+        downloadDir='/tmp/dl', maxConcurrent=3, defaultQuality='1080p',
+        defaultFormat='mp4', speedLimitKbps=None, autoRetries=0,
+        collisionMode='rename', keepPartOnFail=True, cookiesBrowser='chrome',
+    )
+    run_download(item=item, extras=None, settings=settings, temp_dir=Path('/tmp'),
+                 pause_event=threading.Event(), cancel_event=threading.Event(),
+                 on_progress=lambda _i: None)
+    assert captured.get('cookiesfrombrowser') == ('chrome',), captured
+
+
+def test_runner_skips_cookies_when_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """cookiesBrowser == 'none' -> no cookiesfrombrowser in ydl_opts."""
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            captured.update(opts)
+
+        def download(self, urls: list[str]) -> None:
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr('yt_dlp.YoutubeDL', FakeYDL)
+
+    from backend.downloader.runner import run_download
+    from backend.schemas import AppSettings, CaptionSettings, DownloadSettings, MediaItem
+
+    item = DownloadItem(
+        id='t3', url='https://youtube.com/watch?v=t3', title='Test',
+        status='queued', progress=0, downloadedBytes=0, totalBytes=None,
+        speedBps=None, etaSec=None,
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        priority=1,
+    )
+    settings = AppSettings(
+        downloadDir='/tmp/dl', maxConcurrent=3, defaultQuality='1080p',
+        defaultFormat='mp4', speedLimitKbps=None, autoRetries=0,
+        collisionMode='rename', keepPartOnFail=True, cookiesBrowser='none',
+    )
+    run_download(item=item, extras=None, settings=settings, temp_dir=Path('/tmp'),
+                 pause_event=threading.Event(), cancel_event=threading.Event(),
+                 on_progress=lambda _i: None)
+    assert 'cookiesfrombrowser' not in captured, captured
+
+
+def test_runner_retries_with_exponential_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """autoRetries=2 retries transient DownloadError with exponential backoff."""
+    import time
+
+    sleeps: list[float] = []
+    original_sleep = time.sleep
+    time.sleep = lambda s: sleeps.append(s)  # noqa: PLW2901
+
+    class FakeYDL:
+        call_count = 0
+
+        def __init__(self, opts: dict) -> None:
+            pass
+
+        def download(self, urls: list[str]) -> None:
+            FakeYDL.call_count += 1
+            if FakeYDL.call_count < 3:
+                raise yt_dlp.utils.DownloadError('HTTP error 429: Too Many Requests', None)
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    import yt_dlp
+    monkeypatch.setattr('yt_dlp.YoutubeDL', FakeYDL)
+
+    from backend.downloader.runner import run_download
+    from backend.schemas import AppSettings, CaptionSettings, DownloadSettings, MediaItem
+
+    item = DownloadItem(
+        id='t4', url='https://youtube.com/watch?v=t4', title='Test',
+        status='queued', progress=0, downloadedBytes=0, totalBytes=None,
+        speedBps=None, etaSec=None,
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        priority=1,
+    )
+    settings = AppSettings(
+        downloadDir='/tmp/dl', maxConcurrent=3, defaultQuality='1080p',
+        defaultFormat='mp4', speedLimitKbps=None, autoRetries=2,
+        collisionMode='rename', keepPartOnFail=True, cookiesBrowser='none',
+    )
+    run_download(item=item, extras=None, settings=settings, temp_dir=Path('/tmp'),
+                 pause_event=threading.Event(), cancel_event=threading.Event(),
+                 on_progress=lambda _i: None)
+    assert FakeYDL.call_count == 3, FakeYDL.call_count
+    assert sleeps == [2.0, 4.0], sleeps  # 2^1, 2^2
+    time.sleep = original_sleep
+
+
+def test_runner_auto_retries_zero_no_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """autoRetries=0 fails immediately on DownloadError."""
+    import yt_dlp
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            pass
+
+        def download(self, urls: list[str]) -> None:
+            raise yt_dlp.utils.DownloadError('permanent failure', None)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr('yt_dlp.YoutubeDL', FakeYDL)
+
+    from backend.downloader.runner import run_download
+    from backend.schemas import AppSettings, CaptionSettings, DownloadSettings, MediaItem
+
+    item = DownloadItem(
+        id='t5', url='https://youtube.com/watch?v=t5', title='Test',
+        status='queued', progress=0, downloadedBytes=0, totalBytes=None,
+        speedBps=None, etaSec=None,
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()),
+        priority=1,
+    )
+    settings = AppSettings(
+        downloadDir='/tmp/dl', maxConcurrent=3, defaultQuality='1080p',
+        defaultFormat='mp4', speedLimitKbps=None, autoRetries=0,
+        collisionMode='rename', keepPartOnFail=True, cookiesBrowser='none',
+    )
+    with pytest.raises(yt_dlp.utils.DownloadError):
+        run_download(item=item, extras=None, settings=settings, temp_dir=Path('/tmp'),
+                     pause_event=threading.Event(), cancel_event=threading.Event(),
+                     on_progress=lambda _i: None)
+
+
+# --------------------------------------------------------------------------- #
+# processor.py helpers
+# --------------------------------------------------------------------------- #
+
+def test_processor_sanitize_filename() -> None:
+    assert _sanitize_filename('a/b:c"d*e|f<g>h?') == 'abcdefgh'
+    assert _sanitize_filename('   spaces   ') == 'spaces'
+    assert _sanitize_filename('') == 'download'
+
+
+def test_processor_collision_free_path(tmp_path: Path) -> None:
+    (tmp_path / 'test.txt').write_text('x')
+    p1 = _collision_free_path(tmp_path, 'test.txt')
+    assert p1.name == 'test (1).txt'
+    p1.write_text('y')
+    p2 = _collision_free_path(tmp_path, 'test.txt')
+    assert p2.name == 'test (2).txt'
+    assert _collision_free_path(tmp_path, 'new.txt').name == 'new.txt'
+
+
+def test_processor_build_filename() -> None:
+    settings = DownloadSettings(
+        mode='video+audio', quality='1080p', format='mp4', bitrate=192, captions=CaptionSettings()
+    )
+    assert _build_filename('my video', None, settings) == 'my video.mp4'
+    assert _build_filename('weird/name*mp4', None, settings) == 'weirdnamemp4.mp4'
+    extras = SingleExtras(fileName='custom.mkv')
+    assert _build_filename('ignored', extras, settings) == 'custom.mp4'
+
+
+def test_processor_even_rounding() -> None:
+    assert _even(10) == 10
+    assert _even(11) == 10
+    assert _even(100.7) == 100
+
+
+def test_processor_target_aspect() -> None:
+    assert _target_aspect(FrameSizeSettings(fill='crop', aspect='original')) is None
+    assert abs(_target_aspect(FrameSizeSettings(fill='crop', aspect='16:9')) - 16 / 9) < 1e-9
+    assert abs(_target_aspect(FrameSizeSettings(fill='crop', aspect='custom', customW=9, customH=16)) - 9 / 16) < 1e-9
+
+
+# --------------------------------------------------------------------------- #
+# queue_manager.py — control actions + settings
+# --------------------------------------------------------------------------- #
+
+def _make_item(item_id: str, status: str = 'queued', priority: int = 100) -> MediaItem:
+    return MediaItem(
+        id=item_id,
+        url=f'https://youtube.com/watch?v={item_id}',
+        title=f'Video {item_id}',
+        durationSec=120,
+    )
+
+
+def _make_request(item_id: str, status: str = 'queued') -> DownloadRequest:
+    return DownloadRequest(
+        item=_make_item(item_id),
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192),
+    )
+
+
+def _make_settings(**overrides) -> AppSettings:
+    data = dict(
+        downloadDir=str(Path.home() / 'Downloads' / 'Down4More'),
+        maxConcurrent=3,
+        defaultQuality='1080p',
+        defaultFormat='mp4',
+        autoRetries=3,
+        speedLimitKbps=None,
+        collisionMode='rename',
+        keepPartOnFail=True,
+        cookiesBrowser='none',
+    )
+    data.update(overrides)
+    return AppSettings(**data)
+
+
+@pytest.fixture
+def qm(monkeypatch: pytest.MonkeyPatch) -> DownloadQueueManager:
+    """In-memory DB queue manager with yt-dlp/ffmpeg stubbed out."""
     db = Database(':memory:')
-    qm = DownloadQueueManager(db=db, on_change=lambda: None)
-    assert qm is not None
+    mgr = DownloadQueueManager(db=db, on_change=lambda: None)
+
+    # Stub out run_download / process_media so no network or ffmpeg is used.
+    def fake_run_download(*args, **kwargs):
+        return []
+
+    def fake_process_media(*args, **kwargs):
+        return Path('/tmp/fake_output.mp4')
+
+    monkeypatch.setattr('backend.downloader.queue_manager.run_download', fake_run_download)
+    monkeypatch.setattr('backend.downloader.queue_manager.process_media', fake_process_media)
+    return mgr  # type: ignore[return-value]
+
+
+def _insert_item(
+    db: Database,
+    item_id: str,
+    status: str,
+    part_path: str | None = None,
+    priority: int = 100,
+    extras=None,
+) -> None:
+    """Insert a DownloadItem directly (bypassing enqueue's thread start)."""
+    item = DownloadItem(
+        id=item_id,
+        url=f'https://youtube.com/watch?v={item_id}',
+        title=f'Video {item_id}',
+        status=status,  # type: ignore[arg-type]
+        progress=50 if status == 'downloading' else 0,
+        downloadedBytes=1000,
+        totalBytes=4000,
+        speedBps=500000 if status == 'downloading' else None,
+        etaSec=6 if status == 'downloading' else None,
+        settings=DownloadSettings(mode='video+audio', quality='1080p', format='mp4', bitrate=192),
+        priority=priority,
+        error='Network error' if status == 'failed' else None,
+        finishedAt='2026-01-01T00:00:00Z' if status in ('done', 'failed') else None,
+    )
+    db.upsert_download(item, part_path=part_path, extras=extras)
+
+
+def test_queue_manager_enqueue_persists_items(qm: DownloadQueueManager) -> None:
+    settings = _make_settings(maxConcurrent=2)
+    qm.enqueue([_make_request('a'), _make_request('b')], settings)
+
+    visible = qm._db.list_visible_downloads()
+    assert {i.id for i in visible} == {'a', 'b'}
+    # Settings were resolved by the resolver during enqueue.
+    by_id = {i.id: i for i in visible}
+    assert by_id['a'].settings.quality == '1080p'
+    assert by_id['a'].settings.bitrate == 192
+
+
+def test_queue_manager_respects_max_concurrent(qm: DownloadQueueManager) -> None:
+    settings = _make_settings(maxConcurrent=2)
+    qm.enqueue([_make_request('a')], settings)
+    assert qm._semaphore is not None
+    assert qm._current_max_concurrent == 2
+
+    qm.update_settings(_make_settings(maxConcurrent=5))
+    assert qm._current_max_concurrent == 5
+
+
+def test_queue_manager_update_settings_live(qm: DownloadQueueManager) -> None:
+    qm.update_settings(_make_settings(maxConcurrent=4, collisionMode='overwrite'))
+    assert qm._settings is not None
+    assert qm._settings.maxConcurrent == 4
+    assert qm._settings.collisionMode == 'overwrite'
+
+
+def test_queue_manager_control_pause_keeps_part(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'downloading', part_path='/tmp/a.part')
+
+    qm.control('pause', ['a'])
+    rec = db.get_download_record('a')
+    assert rec is not None
+    assert rec[0].status == 'paused'
+    assert rec[0].speedBps is None
+    assert rec[2] == '/tmp/a.part'  # part_path preserved
+
+
+def test_queue_manager_control_resume_queues_and_keeps_part(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'paused', part_path='/tmp/a.part')
+
+    qm.control('resume', ['a'])
+    rec = db.get_download_record('a')
+    assert rec is not None
+    assert rec[0].status == 'queued'
+    assert rec[2] == '/tmp/a.part'
+
+
+def test_queue_manager_control_cancel_deletes_part(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'downloading', part_path='/tmp/a.part')
+
+    qm.control('cancel', ['a'])
+    rec = db.get_download_record('a')
+    assert rec is not None
+    assert rec[0].status == 'failed'
+    assert rec[0].error == 'Cancelled'
+    assert rec[2] is None  # part_path cleared
+
+
+def test_queue_manager_control_retry_queues_and_keeps_part(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'failed', part_path='/tmp/a.part')
+
+    qm.control('retry', ['a'])
+    rec = db.get_download_record('a')
+    assert rec is not None
+    assert rec[0].status == 'queued'
+    assert rec[0].progress == 0
+    assert rec[0].error is None
+    assert rec[0].finishedAt is None
+    assert rec[2] == '/tmp/a.part'  # part preserved for continuedl
+
+
+def test_queue_manager_control_remove_deletes_row_and_part(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'downloading', part_path='/tmp/a.part')
+
+    qm.control('remove', ['a'])
+    assert db.get_download_record('a') is None
+    assert db.list_visible_downloads() == []
+
+
+def test_queue_manager_control_prioritize_lowers_priority(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'queued', priority=100)
+    _insert_item(db, 'b', 'queued', priority=200)
+
+    qm.control('prioritize', ['b'])
+    rec_b = db.get_download_record('b')
+    assert rec_b is not None
+    assert rec_b[0].priority < 100  # b moved ahead of a
+
+
+def test_queue_manager_control_dismiss_hides_from_downloads(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'a', 'done')
+
+    qm.control('dismiss', ['a'])
+    assert db.list_visible_downloads() == []
+    assert len(db.list_history()) == 1
+
+
+def test_queue_manager_on_change_called_after_state_update(
+    qm: DownloadQueueManager,
+) -> None:
+    db = qm._db
+    _insert_item(db, 'x', 'downloading')
+
+    # Capture on_change invocations by wrapping.
+    calls: list[int] = []
+    original = qm._on_change
+    qm._on_change = lambda: calls.append(1)  # type: ignore[method-assign]
+
+    qm.control('pause', ['x'])
+    assert len(calls) == 1
+    qm._on_change = original
+
+
+def test_queue_manager_resolve_settings_stored_in_item(qm: DownloadQueueManager) -> None:
+    # item.catalog lacks '4k' -> resolver falls back to nearest lower ('1080p').
+    catalog = DownloadOptionsCatalog(
+        qualities=['1080p', '720p'],
+        videoFormats=['mp4'],
+        audioFormats=['mp3'],
+        bitrates=[128],
+    )
+    item = _make_item('z')
+    item.catalog = catalog
+    req = DownloadRequest(
+        item=item,
+        settings=DownloadSettings(
+            mode='video+audio', quality='2160p', format='mp4', bitrate=300, captions=CaptionSettings()
+        ),
+    )
+    settings = _make_settings()
+    qm.enqueue([req], settings)
+
+    rec = qm._db.get_download_record('z')
+    assert rec is not None
+    assert rec[0].settings.quality == '1080p'  # nearest lower (2160p not in catalog)
+    assert rec[0].settings.bitrate == 128  # nearest bitrate (300 -> 128)
