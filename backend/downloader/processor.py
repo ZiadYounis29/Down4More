@@ -209,10 +209,13 @@ def _apply_frame_size(
             canvas_w = max(2, canvas_w)
             canvas_h = max(2, canvas_h)
             blur_r = max(1, min(20, min(canvas_w, canvas_h) // 4 - 1))
+            bg_w = max(2, _even(canvas_w // 4))
+            bg_h = max(2, _even(canvas_h // 4))
+            bg_blur = max(1, blur_r // 3)
             vf = (
                 f'[0:v]crop={cw}:{ch}:{cx}:{cy},scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=decrease[fg];'
-                f'[0:v]crop={cw}:{ch}:{cx}:{cy},scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=increase,'
-                f'crop={canvas_w}:{canvas_h},boxblur={blur_r}:5[bg];'
+                f'[0:v]crop={cw}:{ch}:{cx}:{cy},scale={bg_w}:{bg_h}:force_original_aspect_ratio=increase,'
+                f'crop={bg_w}:{bg_h},boxblur={bg_blur}:3,scale={canvas_w}:{canvas_h}:flags=bilinear[bg];'
                 f'[bg][fg]overlay=(W-w)/2:(H-h)/2'
             )
             _run_ffmpeg(['-i', str(input_path), '-filter_complex', vf, *enc_args, str(output)], 'blur')
@@ -326,6 +329,8 @@ def _split_clips(
     segments: list[TrimSegment] | None,
     output_dir: Path,
     ext: str,
+    *,
+    fast_intermediate: bool = False,
 ) -> list[Path]:
     """Return one intermediate file per trimmed segment, handling overlapping ranges."""
     if not segments or len(segments) <= 1:
@@ -353,12 +358,17 @@ def _split_clips(
                 break
         dur = max(0.1, seg.endSec - seg.startSec)
         clip_path = output_dir / f'_clip_{idx}.{ext}'
+        if fast_intermediate and ext.lower().lstrip('.') != 'webm':
+            audio = ['-c:a', 'copy'] if source.suffix.lower() != '.webm' else ['-c:a', 'aac', '-b:a', '192k']
+            enc = ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '18', *audio]
+        else:
+            enc = _encode_args(source, ext)
         _run_ffmpeg(
             [
                 '-ss', str(clip_offset),
                 '-t', str(dur),
                 '-i', str(source),
-                *_encode_args(source, ext),
+                *enc,
                 '-avoid_negative_ts', 'make_zero',
                 str(clip_path),
             ],
@@ -398,6 +408,8 @@ def process_media(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     modes = (extras.trimModes if extras and extras.trimModes else None) or ['joined']
+    if settings.mode == 'audio-only':
+        modes = [m for m in modes if m != 'gif'] or ['joined']
 
     filename = _build_filename(base_name, extras, settings)
     stem = Path(filename).stem
@@ -435,11 +447,13 @@ def process_media(
         outputs.append(joined_out)
 
     if 'clips' in modes or ('gif' in modes and 'joined' not in modes):
+        will_reencode = settings.mode != 'audio-only' and bool(extras and extras.frameSize)
         clip_sources = _split_clips(
             input_paths,
             extras.trim if extras else None,
             output_dir,
             settings.format,
+            fast_intermediate=will_reencode,
         )
         for idx, clip_src in enumerate(clip_sources, start=1):
             clip_target = (

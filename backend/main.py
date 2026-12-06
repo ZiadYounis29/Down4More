@@ -54,6 +54,9 @@ def create_app(
                 on_change=stream_hub.notify,
             )
         yield
+        preview_client = getattr(app.state, 'preview_http_client', None)
+        if preview_client is not None and not preview_client.is_closed:
+            await preview_client.aclose()
         if owns_db:
             database.close()
 

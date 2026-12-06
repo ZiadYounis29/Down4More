@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import AsyncIterator
 
 from fastapi import APIRouter, HTTPException, Request
@@ -96,7 +97,9 @@ async def stream_preview(url: str, request: Request, refresh: bool = False) -> S
         raise HTTPException(status_code=501, detail='Preview streaming is not available.')
 
     try:
-        stream_url, base_headers = extractor.resolve_preview_stream(target_url, refresh=refresh)
+        stream_url, base_headers = await asyncio.to_thread(
+            extractor.resolve_preview_stream, target_url, refresh=refresh
+        )
     except Exception as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -107,7 +110,9 @@ async def stream_preview(url: str, request: Request, refresh: bool = False) -> S
     if upstream.status_code in (403, 410) and not refresh:
         await stream_ctx.__aexit__(None, None, None)
         try:
-            stream_url, base_headers = extractor.resolve_preview_stream(target_url, refresh=True)
+            stream_url, base_headers = await asyncio.to_thread(
+                extractor.resolve_preview_stream, target_url, refresh=True
+            )
         except Exception as exc:
             raise HTTPException(status_code=502, detail='Failed to refresh preview stream.') from exc
         stream_ctx, upstream = await _open_preview_upstream(client, stream_url, base_headers, range_header)

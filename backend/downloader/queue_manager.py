@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -83,6 +84,7 @@ class DownloadQueueManager:
         self._pause_events: dict[str, threading.Event] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._threads: dict[str, threading.Thread] = {}
+        self._last_progress_emit: dict[str, tuple[float, str]] = {}
         self._detected_browser: str | None = None
 
     def set_detected_browser(self, browser: str | None) -> None:
@@ -413,12 +415,23 @@ class DownloadQueueManager:
             self._pause_events.pop(job_id, None)
             self._cancel_events.pop(job_id, None)
             self._threads.pop(job_id, None)
+            self._last_progress_emit.pop(job_id, None)
             if not keep_temp:
                 shutil.rmtree(temp_dir, ignore_errors=True)
             self._on_change()
 
     def _on_progress(self, job_id: str, updated: DownloadItem) -> None:
-        """Persist a progress update from the yt-dlp progress hook."""
+        """Persist a progress update from the yt-dlp progress hook (throttled)."""
+        now = time.monotonic()
+        prev = self._last_progress_emit.get(job_id)
+        if (
+            prev is not None
+            and prev[1] == updated.status
+            and updated.progress < 100.0
+            and (now - prev[0]) < 0.25
+        ):
+            return
+        self._last_progress_emit[job_id] = (now, updated.status)
         record = self._db.get_download_record(job_id)
         if record is None:
             return

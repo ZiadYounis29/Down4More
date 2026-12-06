@@ -336,17 +336,9 @@ class YtDlpExtractorService:
                 catalog.model_copy(deep=True),
             )
 
-    def resolve_preview_stream(self, url: str, *, refresh: bool = False) -> tuple[str, dict[str, str]]:
-        """Return ``(stream_url, http_headers)`` for the lowest-bandwidth muxed preview."""
-        with self._lock:
-            if refresh:
-                self._preview_cache.pop(url, None)
-            else:
-                cached = self._preview_cache.get(url)
-                if cached is not None and time.monotonic() <= cached[0]:
-                    return cached[1], dict(cached[2])
-
-        info = self._extract_raw(url, extract_flat=False)
+    @staticmethod
+    def _select_preview_stream(info: dict[str, Any]) -> tuple[str, dict[str, str]]:
+        """Pick the lowest-bandwidth muxed (or video) stream from an extracted info dict."""
         if _is_live_stream(info):
             raise _LiveStreamError('Live streams are not supported')
 
@@ -372,7 +364,37 @@ class YtDlpExtractorService:
             str(k): str(v)
             for k, v in (best.get('http_headers') or info.get('http_headers') or {}).items()
         }
+        return stream_url, headers
+
+    def _cache_preview_from_info(self, url: str, info: dict[str, Any]) -> tuple[str, dict[str, str]] | None:
+        """Best-effort populate ``_preview_cache`` from an already-extracted info dict."""
+        try:
+            stream_url, headers = self._select_preview_stream(info)
+        except Exception:
+            return None
         with self._lock:
+            if len(self._preview_cache) > 256:
+                now = time.monotonic()
+                self._preview_cache = {k: v for k, v in self._preview_cache.items() if now <= v[0]}
+            self._preview_cache[url] = (time.monotonic() + self._cache_ttl_sec, stream_url, headers)
+        return stream_url, dict(headers)
+
+    def resolve_preview_stream(self, url: str, *, refresh: bool = False) -> tuple[str, dict[str, str]]:
+        """Return ``(stream_url, http_headers)`` for the lowest-bandwidth muxed preview."""
+        with self._lock:
+            if refresh:
+                self._preview_cache.pop(url, None)
+            else:
+                cached = self._preview_cache.get(url)
+                if cached is not None and time.monotonic() <= cached[0]:
+                    return cached[1], dict(cached[2])
+
+        info = self._extract_raw(url, extract_flat=False)
+        stream_url, headers = self._select_preview_stream(info)
+        with self._lock:
+            if len(self._preview_cache) > 256:
+                now = time.monotonic()
+                self._preview_cache = {k: v for k, v in self._preview_cache.items() if now <= v[0]}
             self._preview_cache[url] = (time.monotonic() + self._cache_ttl_sec, stream_url, headers)
         return stream_url, dict(headers)
 
@@ -469,8 +491,10 @@ class YtDlpExtractorService:
                 if not item.url:
                     item = item.model_copy(update={'url': url})
                 self._put_cached(url, item, catalog)
+                self._cache_preview_from_info(url, info)
                 if item.url != url:
                     self._put_cached(item.url, item, catalog)
+                    self._cache_preview_from_info(item.url, info)
                 items.append(item)
                 if first_single_catalog is None:
                     first_single_catalog = catalog
@@ -499,6 +523,7 @@ class YtDlpExtractorService:
 
     def _start_enrichment(self, tasks: list[tuple[str, str]]) -> None:
         with self._lock:
+            self._workers = [t for t in self._workers if t.is_alive()]
             self._pending.clear()
             self._patches.clear()
             for task in tasks:
@@ -527,6 +552,7 @@ class YtDlpExtractorService:
                     info = self._extract_raw(url, extract_flat=False)
                     item, catalog = parse_video_info(info)
                     self._put_cached(url, item, catalog)
+                    self._cache_preview_from_info(url, info)
 
                 patch = EnrichmentPatch(
                     id=item_id,

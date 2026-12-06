@@ -5,6 +5,7 @@ See `docs/backend-person-3-downloader.md` §4 for exact options and trim rules.
 
 from __future__ import annotations
 
+import functools
 import re
 import shutil
 import threading
@@ -92,8 +93,9 @@ def detect_browser_from_headers(
     return None
 
 
+@functools.lru_cache(maxsize=1)
 def _detect_installed_browser() -> str | None:
-    """Fallback browser detection from binaries available on PATH."""
+    """Fallback browser detection from binaries available on PATH (cached)."""
     for binary, name in _INSTALLED_BROWSER_BINS:
         if shutil.which(binary):
             return name

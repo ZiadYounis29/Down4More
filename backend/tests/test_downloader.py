@@ -1186,3 +1186,219 @@ def test_runner_trimmed_download_uses_section_outtmpl(
         on_progress=lambda _: None,
     )
     assert '%(section_start)s_%(section_end)s' in captured.get('outtmpl', '')
+
+
+@pytest.mark.parametrize('mode', ['video+audio', 'video-only', 'audio-only'])
+@pytest.mark.parametrize('trim_case', ['none', 'single', 'multi-disjoint', 'multi-overlap'])
+@pytest.mark.parametrize('captions_mode', ['off', 'manual', 'auto'])
+@pytest.mark.parametrize('cookies_browser', ['none', 'auto'])
+def test_single_download_runner_combinations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    trim_case: str,
+    captions_mode: str,
+    cookies_browser: str,
+) -> None:
+    from backend.downloader.runner import run_download
+    from backend.schemas import CaptionSettings, SingleExtras, TrimSegment
+
+    trim_map = {
+        'none': None,
+        'single': [TrimSegment(startSec=5, endSec=20)],
+        'multi-disjoint': [
+            TrimSegment(startSec=0, endSec=10),
+            TrimSegment(startSec=20, endSec=30),
+            TrimSegment(startSec=40, endSec=50),
+        ],
+        'multi-overlap': [
+            TrimSegment(startSec=0, endSec=15),
+            TrimSegment(startSec=10, endSec=25),
+            TrimSegment(startSec=35, endSec=45),
+        ],
+    }
+    expected_merged = {'none': 0, 'single': 1, 'multi-disjoint': 3, 'multi-overlap': 2}[trim_case]
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            captured.update(opts)
+
+        def __enter__(self) -> 'FakeYDL':
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def download(self, urls: list[str]) -> None:
+            ext = 'mp3' if mode == 'audio-only' else 'mp4'
+            count = max(1, expected_merged)
+            for idx in range(count):
+                out = tmp_path / f'seg_{idx}.{ext}'
+                out.write_bytes(b'data')
+                for hook in captured.get('progress_hooks', []):
+                    hook({'status': 'finished', 'filename': str(out), 'downloaded_bytes': 4, 'total_bytes': 4})
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    captions = (
+        CaptionSettings(enabled=False)
+        if captions_mode == 'off'
+        else CaptionSettings(enabled=True, lang='en', auto=(captions_mode == 'auto'))
+    )
+    dl_item = DownloadItem(
+        **_make_item('combo').model_dump(),
+        status='queued',
+        progress=0,
+        downloadedBytes=0,
+        totalBytes=None,
+        settings=DownloadSettings(
+            mode=mode,
+            quality='1080p',
+            format='mp3' if mode == 'audio-only' else 'mp4',
+            bitrate=192,
+            captions=captions,
+        ),
+        priority=0,
+    )
+    segs = trim_map[trim_case]
+    result = run_download(
+        item=dl_item,
+        extras=SingleExtras(fileName='Combo.mp4', trim=segs, trimModes=['joined']) if segs else None,
+        settings=AppSettings(
+            downloadDir=str(tmp_path),
+            maxConcurrent=1,
+            defaultQuality='1080p',
+            defaultFormat='mp4',
+            ytdlpChannel='stable',
+            autoRetries=0,
+            speedLimitKbps=500 if mode == 'video+audio' else None,
+            collisionMode='rename',
+            keepPartOnFail=True,
+            cookiesBrowser=cookies_browser,
+        ),
+        temp_dir=tmp_path,
+        pause_event=threading.Event(),
+        cancel_event=threading.Event(),
+        on_progress=lambda _: None,
+        detected_browser='brave',
+    )
+    assert len(result) == max(1, expected_merged)
+    if expected_merged > 0:
+        assert '%(section_start)s_%(section_end)s' in captured['outtmpl']
+        assert captured.get('force_keyframes_at_cuts') is True
+    else:
+        assert '%(section_start)s' not in captured['outtmpl']
+    if cookies_browser == 'auto':
+        assert captured.get('cookiesfrombrowser') == ('brave',)
+    else:
+        assert 'cookiesfrombrowser' not in captured
+
+
+@pytest.mark.parametrize('mode', ['video+audio', 'audio-only'])
+@pytest.mark.parametrize('trim_case', ['none', 'single', 'multi-disjoint', 'multi-overlap'])
+@pytest.mark.parametrize(
+    'trim_modes',
+    [['joined'], ['clips'], ['gif'], ['joined', 'clips'], ['joined', 'clips', 'gif'], ['clips', 'gif']],
+)
+@pytest.mark.parametrize('fill_kind', [None, 'crop', 'black', 'blur', 'custom'])
+@pytest.mark.parametrize('captions_mode', ['off', 'embed', 'sidecar'])
+def test_single_download_processor_combinations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    trim_case: str,
+    trim_modes: list[str],
+    fill_kind: str | None,
+    captions_mode: str,
+) -> None:
+    from backend.downloader import processor
+    from backend.schemas import CaptionSettings, FrameCropRegion, FrameSizeSettings, SingleExtras, TrimSegment
+
+    trim_map = {
+        'none': None,
+        'single': [TrimSegment(startSec=5, endSec=20)],
+        'multi-disjoint': [
+            TrimSegment(startSec=0, endSec=10),
+            TrimSegment(startSec=20, endSec=30),
+            TrimSegment(startSec=40, endSec=50),
+        ],
+        'multi-overlap': [
+            TrimSegment(startSec=0, endSec=15),
+            TrimSegment(startSec=10, endSec=25),
+            TrimSegment(startSec=35, endSec=45),
+        ],
+    }
+    segs = trim_map[trim_case]
+    dl_count = {'none': 1, 'single': 1, 'multi-disjoint': 3, 'multi-overlap': 2}[trim_case]
+
+    temp_dir = tmp_path / 'tmp'
+    out_dir = tmp_path / 'out'
+    temp_dir.mkdir()
+    ext = 'mp3' if mode == 'audio-only' else 'mp4'
+
+    inputs: list[Path] = []
+    for i in range(dl_count):
+        p = temp_dir / f'src_{i}.{ext}'
+        p.write_bytes(b'media')
+        inputs.append(p)
+        if captions_mode != 'off':
+            (temp_dir / f'src_{i}.en.srt').write_text('1\n00:00:00,000 --> 00:00:01,000\nhi\n')
+
+    monkeypatch.setattr(processor, '_probe_dimensions', lambda _: (1280, 720))
+
+    def fake_run_ffmpeg(args: list[str], label: str) -> None:
+        Path(args[-1]).write_bytes(label.encode())
+
+    monkeypatch.setattr(processor, '_run_ffmpeg', fake_run_ffmpeg)
+
+    frame_size = None
+    if fill_kind == 'custom':
+        frame_size = FrameSizeSettings(
+            fill='black',
+            aspect='custom',
+            customW=4,
+            customH=5,
+            crop=FrameCropRegion(x=0.1, y=0.1, width=0.8, height=0.8),
+        )
+    elif fill_kind is not None:
+        frame_size = FrameSizeSettings(
+            fill=fill_kind,
+            aspect='1:1',
+            crop=FrameCropRegion(x=0.1, y=0.1, width=0.8, height=0.8),
+        )
+
+    extras = SingleExtras(
+        fileName=f'Combo.{ext}',
+        trim=segs,
+        trimModes=trim_modes,
+        frameSize=frame_size,
+    )
+    settings = DownloadSettings(
+        mode=mode,
+        quality='1080p',
+        format=ext,
+        bitrate=192,
+        captions=CaptionSettings(
+            enabled=(captions_mode != 'off'),
+            lang='en' if captions_mode != 'off' else None,
+            separateFile=(captions_mode == 'sidecar'),
+        ),
+    )
+
+    result = processor.process_media(inputs, out_dir, 'Combo', settings, extras)
+    assert result.exists()
+
+    created = {p.name for p in out_dir.iterdir()}
+    seg_count = len(segs) if segs else 1
+    if 'joined' in trim_modes:
+        assert f'Combo.{ext}' in created
+    if 'clips' in trim_modes:
+        if seg_count > 1 or 'joined' in trim_modes:
+            for idx in range(1, seg_count + 1):
+                assert f'Combo (clip {idx}).{ext}' in created
+        else:
+            assert f'Combo.{ext}' in created
+    if 'gif' in trim_modes and mode != 'audio-only':
+        assert any(name.endswith('.gif') for name in created)
+    if mode == 'audio-only':
+        assert not any(name.endswith('.gif') for name in created)
