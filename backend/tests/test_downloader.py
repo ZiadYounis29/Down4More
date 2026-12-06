@@ -802,3 +802,56 @@ def test_create_app_wires_default_queue_manager() -> None:
     app = create_app(db=Database(':memory:'))
     with TestClient(app):
         assert isinstance(app.state.queue_manager, DownloadQueueManager)
+
+
+def test_runner_prefers_existing_postprocessed_merged_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader.runner import run_download
+
+    merged_file = tmp_path / 'clip.mp4'
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            self.opts = opts
+
+        def __enter__(self) -> 'FakeYDL':
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def download(self, urls: list[str]) -> None:
+            v_part = tmp_path / 'clip.f396.mp4'
+            a_part = tmp_path / 'clip.f140.m4a'
+            v_part.write_bytes(b'v')
+            a_part.write_bytes(b'a')
+            for hook in self.opts['progress_hooks']:
+                hook({'status': 'finished', 'filename': str(v_part)})
+                hook({'status': 'finished', 'filename': str(a_part)})
+            # Merger produces merged_file and removes intermediate stream files.
+            v_part.unlink()
+            a_part.unlink()
+            merged_file.write_bytes(b'merged')
+            for hook in self.opts['postprocessor_hooks']:
+                hook({'status': 'finished', 'info_dict': {'filepath': str(merged_file)}})
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    dl_item = DownloadItem(
+        **_make_item('m1').model_dump(),
+        status='queued',
+        progress=0,
+        downloadedBytes=0,
+        settings=_settings(),
+        priority=0,
+    )
+    result = run_download(
+        item=dl_item,
+        extras=None,
+        settings=_make_settings(),
+        temp_dir=tmp_path,
+        pause_event=threading.Event(),
+        cancel_event=threading.Event(),
+        on_progress=lambda _: None,
+    )
+    assert result == [merged_file]

@@ -154,6 +154,7 @@ def run_download(
         ]
 
     downloaded_files: list[str] = []
+    postprocessed_files: list[str] = []
     current: DownloadItem = item
 
     def progress_hook(d: dict) -> None:
@@ -179,12 +180,21 @@ def run_download(
             on_progress(current)
         elif status == 'finished':
             fname = d.get('filename')
-            if fname:
+            if fname and fname not in downloaded_files:
                 downloaded_files.append(fname)
             current = current.model_copy(update={'status': 'processing', 'progress': 100.0})
             on_progress(current)
 
+    def postprocessor_hook(d: dict) -> None:
+        if d.get('status') != 'finished':
+            return
+        info = d.get('info_dict') or {}
+        fpath = info.get('filepath') or d.get('filepath')
+        if fpath and fpath not in postprocessed_files:
+            postprocessed_files.append(fpath)
+
     ydl_opts['progress_hooks'] = [progress_hook]
+    ydl_opts['postprocessor_hooks'] = [postprocessor_hook]
 
     # Retry loop with exponential backoff for transient / HTTP 429 errors.
     max_retries = settings.autoRetries if settings.autoRetries is not None else 0
@@ -213,4 +223,10 @@ def run_download(
             backoff = min(30, 2 ** attempt)
             time.sleep(backoff)
 
+    existing_post = [Path(p) for p in postprocessed_files if p and Path(p).exists()]
+    if existing_post:
+        return existing_post
+    existing_dl = [Path(p) for p in downloaded_files if p and Path(p).exists()]
+    if existing_dl:
+        return existing_dl
     return [Path(p) for p in downloaded_files if p]
