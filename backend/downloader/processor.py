@@ -205,29 +205,47 @@ def _apply_frame_size(
     return output
 
 
-def _write_caption_sidecar(video_path: Path, settings: DownloadSettings, final_video_path: Path) -> Path:
-    """Write a .srt sidecar next to the final video filename.
+_SUBTITLE_EXTS = ('.srt', '.vtt', '.ttml', '.ass')
 
-    Returns the sidecar path (caller is responsible for producing the actual
-    .srt content from yt-dlp subtitle output).
-    """
+
+def _find_subtitle_file(video_path: Path, lang: str | None) -> Path | None:
+    """Locate a subtitle file produced by yt-dlp next to ``video_path``."""
+    parent = video_path.parent
+    stem = video_path.stem
+    if lang:
+        for ext in _SUBTITLE_EXTS:
+            candidate = parent / f'{stem}.{lang}{ext}'
+            if candidate.exists():
+                return candidate
+    for ext in _SUBTITLE_EXTS:
+        candidate = video_path.with_suffix(ext)
+        if candidate.exists():
+            return candidate
+    for ext in _SUBTITLE_EXTS:
+        matches = sorted(parent.glob(f'*{ext}'))
+        if matches:
+            return matches[0]
+    return None
+
+
+def _write_caption_sidecar(video_path: Path, settings: DownloadSettings, final_video_path: Path) -> Path | None:
+    """Move or convert yt-dlp's subtitle file to a .srt sidecar next to ``final_video_path``."""
     lang = settings.captions.lang or 'und'
     sidecar = final_video_path.with_suffix(f'.{lang}.srt')
-    # yt-dlp writes the subtitle during download; here we ensure the sidecar
-    # path exists next to the final video. If yt-dlp already produced a .vtt/.srt
-    # in the same temp dir, rename it to match.
+    subtitle = _find_subtitle_file(video_path, settings.captions.lang)
+    if subtitle is None:
+        return None
+    if subtitle.suffix.lower() == '.srt':
+        shutil.move(str(subtitle), str(sidecar))
+    else:
+        _run_ffmpeg(['-i', str(subtitle), str(sidecar)], 'sidecar-srt')
+        subtitle.unlink(missing_ok=True)
     return sidecar
 
 
 def _embed_captions(video_path: Path, settings: DownloadSettings, output_dir: Path) -> Path:
     """Embed captions into the video container and return the processed path."""
-    # Locate the sidecar subtitle produced by yt-dlp (same stem, any text ext).
-    subtitle = None
-    for ext in ('.srt', '.vtt', '.ttml'):
-        candidate = video_path.with_suffix(ext)
-        if candidate.exists():
-            subtitle = candidate
-            break
+    subtitle = _find_subtitle_file(video_path, settings.captions.lang)
 
     output = output_dir / f'_captioned_{video_path.name}'
     if subtitle is None:

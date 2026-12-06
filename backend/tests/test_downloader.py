@@ -727,3 +727,78 @@ def test_queue_manager_resolve_settings_stored_in_item(qm: DownloadQueueManager)
     assert rec is not None
     assert rec[0].settings.quality == '1080p'  # nearest lower (2160p not in catalog)
     assert rec[0].settings.bitrate == 128  # nearest bitrate (300 -> 128)
+
+
+def test_processor_moves_caption_sidecar_to_output(tmp_path: Path) -> None:
+    from backend.downloader.processor import process_media
+
+    temp_dir = tmp_path / 'temp'
+    temp_dir.mkdir()
+    out_dir = tmp_path / 'out'
+    video = temp_dir / 'clip.mp4'
+    video.write_bytes(b'video')
+    sub = temp_dir / 'clip.en.srt'
+    sub.write_text('1\n00:00:00,000 --> 00:00:01,000\nHello\n', encoding='utf-8')
+
+    settings = DownloadSettings(
+        mode='video+audio',
+        quality='1080p',
+        format='mp4',
+        bitrate=192,
+        captions=CaptionSettings(enabled=True, lang='en', auto=False, separateFile=True),
+    )
+    final_path = process_media([video], out_dir, 'My Clip', settings, extras=None)
+    assert final_path == out_dir / 'My Clip.mp4'
+    assert final_path.exists()
+    sidecar = out_dir / 'My Clip.en.srt'
+    assert sidecar.exists()
+    assert 'Hello' in sidecar.read_text(encoding='utf-8')
+
+
+def test_queue_manager_preserves_temp_dir_on_pause_and_keep_part_on_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader import queue_manager as qm_mod
+
+    monkeypatch.setattr(qm_mod, 'TEMP_ROOT', tmp_path / 'temp')
+    db = Database(':memory:')
+    manager = DownloadQueueManager(db=db, on_change=lambda: None)
+    manager._settings = _make_settings()
+    manager._settings.downloadDir = str(tmp_path / 'out')
+    manager._settings.keepPartOnFail = True
+
+    _insert_item(db, 'p1', 'queued')
+    manager._pause_events['p1'] = threading.Event()
+    manager._cancel_events['p1'] = threading.Event()
+
+    def fake_pause(**kwargs) -> list[Path]:
+        kwargs['temp_dir'].mkdir(parents=True, exist_ok=True)
+        (kwargs['temp_dir'] / 'video.part').write_bytes(b'partial')
+        raise DownloadPaused()
+
+    monkeypatch.setattr(qm_mod, 'run_download', fake_pause)
+    manager._process_job('p1')
+    assert (tmp_path / 'temp' / 'p1' / 'video.part').exists()
+
+    _insert_item(db, 'f1', 'queued')
+    manager._pause_events['f1'] = threading.Event()
+    manager._cancel_events['f1'] = threading.Event()
+
+    def fake_fail(**kwargs) -> list[Path]:
+        kwargs['temp_dir'].mkdir(parents=True, exist_ok=True)
+        (kwargs['temp_dir'] / 'video.part').write_bytes(b'partial')
+        raise RuntimeError('network drop')
+
+    monkeypatch.setattr(qm_mod, 'run_download', fake_fail)
+    manager._process_job('f1')
+    assert (tmp_path / 'temp' / 'f1' / 'video.part').exists()
+
+
+def test_create_app_wires_default_queue_manager() -> None:
+    from fastapi.testclient import TestClient
+
+    from backend.main import create_app
+
+    app = create_app(db=Database(':memory:'))
+    with TestClient(app):
+        assert isinstance(app.state.queue_manager, DownloadQueueManager)

@@ -17,6 +17,8 @@ from .api import (
     settings_router,
 )
 from .core import DEFAULT_DB_PATH, Database
+from .downloader import DownloadQueueManager
+from .extractor import YtDlpExtractorService
 from .schemas import ExtractorService, QueueManagerService
 
 CORS_ORIGINS = [
@@ -42,6 +44,15 @@ def create_app(
         database = db or Database(os.environ.get('DOWN4MORE_DB_PATH', DEFAULT_DB_PATH))
         app.state.db = database
         database.recover_interrupted()
+        if app.state.extractor is None:
+            app.state.extractor = YtDlpExtractorService(
+                auto_retries=database.get_settings().autoRetries,
+            )
+        if app.state.queue_manager is None:
+            app.state.queue_manager = DownloadQueueManager(
+                db=database,
+                on_change=stream_hub.notify,
+            )
         yield
         if owns_db:
             database.close()

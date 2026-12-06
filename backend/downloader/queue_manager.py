@@ -132,6 +132,7 @@ class DownloadQueueManager:
                     self._pause_events.pop(job_id, None)
                     self._cancel_events.pop(job_id, None)
                     self._threads.pop(job_id, None)
+                    shutil.rmtree(TEMP_ROOT / job_id, ignore_errors=True)
                 self._on_change()
                 return
 
@@ -188,6 +189,7 @@ class DownloadQueueManager:
                     self._cancel_events.setdefault(job_id, threading.Event()).set()
                     if part_path:
                         Path(part_path).unlink(missing_ok=True)
+                    shutil.rmtree(TEMP_ROOT / job_id, ignore_errors=True)
                     item = item.model_copy(
                         update={
                             'status': 'failed',
@@ -284,6 +286,7 @@ class DownloadQueueManager:
         self._on_change()
 
         temp_dir = TEMP_ROOT / job_id
+        keep_temp = False
 
         try:
             input_paths = run_download(
@@ -318,6 +321,7 @@ class DownloadQueueManager:
             self._db.upsert_download(item, output_path=str(final_path), part_path=None)
 
         except DownloadPaused:
+            keep_temp = True
             item = item.model_copy(
                 update={
                     'status': 'paused',
@@ -343,6 +347,7 @@ class DownloadQueueManager:
 
         except Exception as exc:  # noqa: BLE001 — any download/processing error fails the job
             keep_part = settings.keepPartOnFail
+            keep_temp = keep_part
             if not keep_part and part_path:
                 Path(part_path).unlink(missing_ok=True)
             item = item.model_copy(
@@ -362,7 +367,8 @@ class DownloadQueueManager:
             self._pause_events.pop(job_id, None)
             self._cancel_events.pop(job_id, None)
             self._threads.pop(job_id, None)
-            shutil.rmtree(temp_dir, ignore_errors=True)
+            if not keep_temp:
+                shutil.rmtree(temp_dir, ignore_errors=True)
             self._on_change()
 
     def _on_progress(self, job_id: str, updated: DownloadItem) -> None:
