@@ -137,3 +137,19 @@ def test_ytdlp_version_normalization(monkeypatch) -> None:
         res = client.get('/api/settings/ytdlp')
         assert res.status_code == 200
         assert res.json()['updateAvailable'] is False
+
+
+def test_static_spa_serving_and_api_isolation(tmp_path, monkeypatch) -> None:
+    web_dir = tmp_path / 'browser'
+    web_dir.mkdir()
+    (web_dir / 'index.html').write_text('<html><body>Down4More SPA</body></html>')
+    (web_dir / 'asset.js').write_text('console.log("ok");')
+
+    monkeypatch.setenv('DOWN4MORE_STATIC_DIR', str(web_dir))
+    app = create_app(db=Database(':memory:'), extractor=StubExtractor(), queue_manager=StubQueueManager())
+    with TestClient(app) as client:
+        assert client.get('/').text == '<html><body>Down4More SPA</body></html>'
+        assert client.get('/single').text == '<html><body>Down4More SPA</body></html>'
+        assert client.get('/asset.js').text == 'console.log("ok");'
+        assert client.get('/api/missing-endpoint').status_code == 404
+        assert client.get('/api/health').json() == {'status': 'ok'}

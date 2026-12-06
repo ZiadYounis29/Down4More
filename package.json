@@ -7,7 +7,11 @@
     "dev": "./start.sh",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "electron:install": "npm --prefix electron install",
+    "electron:dev": "npm run build && npm --prefix electron start",
+    "electron:pack": "npm run build && npm --prefix electron run pack",
+    "electron:dist": "npm run build && npm --prefix electron run dist"
   },
   "private": true,
   "packageManager": "npm@11.20.0",

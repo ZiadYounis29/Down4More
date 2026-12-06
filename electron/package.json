@@ -1,0 +1,74 @@
+{
+  "name": "down4more-electron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Electron desktop wrapper for Down4More",
+  "author": "Down4More",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.down4more.app",
+    "productName": "Down4More",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist/Down4More/browser",
+        "to": "web"
+      },
+      {
+        "from": "backend-bin",
+        "to": "backend-bin"
+      },
+      {
+        "from": "../backend",
+        "to": "backend",
+        "filter": [
+          "**/*",
+          "!.venv/**",
+          "!**/__pycache__/**",
+          "!tests/**",
+          "!.pytest_cache/**"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "AudioVideo"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.utilities"
+    },
+    "protocols": [
+      {
+        "name": "Down4More",
+        "schemes": [
+          "down4more"
+        ]
+      }
+    ]
+  }
+}

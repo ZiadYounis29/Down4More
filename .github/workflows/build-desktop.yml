@@ -1,0 +1,57 @@
+name: Build Desktop Apps (Linux & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform_flag: --linux
+            bin_name: down4more-backend
+            artifact_glob: electron/dist/*.AppImage
+          - os: windows-latest
+            platform_flag: --win
+            bin_name: down4more-backend.exe
+            artifact_glob: electron/dist/*.exe
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build Angular frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Python backend binary
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pyinstaller
+          pyinstaller --onefile --name down4more-backend --distpath electron/backend-bin backend/run_server.py
+
+      - name: Package Electron app
+        run: |
+          npm --prefix electron ci
+          npm --prefix electron exec -- electron-builder ${{ matrix.platform_flag }}
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: down4more-${{ matrix.os }}
+          path: ${{ matrix.artifact_glob }}
