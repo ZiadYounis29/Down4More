@@ -9,6 +9,11 @@ const HOST = '127.0.0.1';
 const DEFAULT_PORT = 8000;
 const HEALTH_TIMEOUT_MS = 20000;
 
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('disable-features', 'AudioServiceSandbox');
+}
+
 let mainWindow = null;
 let backendProc = null;
 let backendPort = DEFAULT_PORT;
@@ -177,6 +182,7 @@ function createWindow(port) {
     return { action: 'deny' };
   });
 
+  mainWindow.webContents.setAudioMuted(false);
   mainWindow.loadURL(`http://${HOST}:${port}`);
   mainWindow.on('closed', () => {
     mainWindow = null;
