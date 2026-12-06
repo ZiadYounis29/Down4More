@@ -1,0 +1,46 @@
+:host {
+  display: inline-block;
+}
+
+.cp__anchor {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+}
+
+.cp__card {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 230px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  &--bottom {
+    bottom: auto;
+    top: calc(100% + 8px);
+    right: auto;
+    left: 0;
+  }
+}
+
+.cp__msg {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-text);
+}
+
+.cp__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}

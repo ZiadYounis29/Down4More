@@ -1,4 +1,4 @@
-import { inject, Injectable, Signal } from '@angular/core';
+import { computed, inject, Injectable, signal, Signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { asyncScheduler, tap, throttleTime } from 'rxjs';
 import { DownloadItem, DownloadStatus } from '@core/models';
@@ -18,14 +18,51 @@ export class ProgressService {
   private readonly prefs = inject(SettingsService);
   private readonly lastStatus = new Map<string, DownloadStatus>();
 
-  /** Every download the backend knows about for this session, newest state. */
-  readonly items: Signal<DownloadItem[]> = toSignal(
+  private readonly dismissedIds = signal<ReadonlySet<string>>(new Set());
+
+  private readonly rawItems: Signal<DownloadItem[]> = toSignal(
     this.api.downloads$().pipe(
       throttleTime(250, asyncScheduler, { leading: true, trailing: true }),
-      tap((list) => this.handleTransitions(list)),
+      tap((list) => {
+        this.pruneRemoved(list);
+        this.handleTransitions(list);
+      }),
     ),
     { initialValue: [] },
   );
+
+  /** Every download the backend knows about for this session, newest state. */
+  readonly items: Signal<DownloadItem[]> = computed(() => {
+    const hidden = this.dismissedIds();
+    const list = this.rawItems();
+    return hidden.size === 0 ? list : list.filter((i) => !hidden.has(i.id));
+  });
+
+  /** Optimistically hide dismissed/removed IDs until the next SSE snapshot confirms removal. */
+  markRemoved(ids: string[]): void {
+    if (ids.length === 0) return;
+    this.dismissedIds.update((cur) => {
+      const next = new Set(cur);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+  }
+
+  private pruneRemoved(list: DownloadItem[]): void {
+    const cur = this.dismissedIds();
+    if (cur.size === 0) return;
+    const present = new Set(list.map((i) => i.id));
+    let changed = false;
+    const next = new Set<string>();
+    for (const id of cur) {
+      if (present.has(id)) {
+        next.add(id);
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) this.dismissedIds.set(next);
+  }
 
   private handleTransitions(list: DownloadItem[]): void {
     const s = this.prefs.settings();

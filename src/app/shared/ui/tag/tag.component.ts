@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
-export type TagVariant = 'default' | 'applied';
+export type TagVariant = 'default' | 'applied' | 'custom';
 
 @Component({
   selector: 'd4m-tag',

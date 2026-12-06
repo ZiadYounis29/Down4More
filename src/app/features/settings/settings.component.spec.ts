@@ -18,11 +18,12 @@ describe('Settings pages', () => {
 
     const rows = harness.routeNativeElement!.querySelectorAll('a.st__row');
     expect(harness.routeNativeElement!.querySelector('.st__brand d4m-logo')).toBeTruthy();
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     expect(harness.routeNativeElement!.textContent).toContain('yt-dlp Version');
     expect(harness.routeNativeElement!.textContent).toContain('Download Defaults');
     expect(harness.routeNativeElement!.textContent).toContain('Network & Downloads');
     expect(harness.routeNativeElement!.textContent).toContain('Notifications');
+    expect(harness.routeNativeElement!.textContent).toContain('Popups');
 
     await harness.navigateByUrl('/settings/defaults');
     harness.detectChanges();

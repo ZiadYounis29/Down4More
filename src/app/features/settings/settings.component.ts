@@ -5,7 +5,7 @@ import { LogoComponent } from '@shared/components/logo';
 import { PageContainerComponent } from '@shared/components/page-container';
 import { IconComponent, IconName } from '@shared/ui/icon';
 
-export type SettingsSectionId = 'ytdlp' | 'defaults' | 'downloads' | 'notifications';
+export type SettingsSectionId = 'ytdlp' | 'defaults' | 'downloads' | 'notifications' | 'popups';
 
 interface SettingsCategory {
   id: SettingsSectionId;
@@ -56,6 +56,13 @@ export class SettingsComponent {
         description: 'Alerts for completed and failed downloads',
         summary: s.notifyOnComplete ? 'On' : 'Off',
         icon: 'check',
+      },
+      {
+        id: 'popups',
+        title: 'Popups',
+        description: 'Confirmation alerts before resetting playlist settings',
+        summary: s.confirmReturnToGlobal ? 'On' : 'Off',
+        icon: 'warning',
       },
     ];
   });

@@ -16,7 +16,11 @@ export type IconName =
   | 'warning'
   | 'moon'
   | 'sun'
-  | 'search';
+  | 'search'
+  | 'volume-2'
+  | 'volume-x'
+  | 'maximize'
+  | 'minimize';
 
 interface IconDefinition {
   filled?: boolean;
@@ -99,6 +103,18 @@ const ICONS: Record<IconName, IconDefinition> = {
   search: {
     circles: [{ cx: 11, cy: 11, r: 7 }],
     paths: ['M21 21l-4.35-4.35'],
+  },
+  'volume-2': {
+    paths: ['M11 5L6 9H2v6h4l5 4V5z', 'M15.5 8.5a5 5 0 0 1 0 7', 'M19 5a10 10 0 0 1 0 14'],
+  },
+  'volume-x': {
+    paths: ['M11 5L6 9H2v6h4l5 4V5z', 'M22 9l-6 6', 'M16 9l6 6'],
+  },
+  maximize: {
+    paths: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
+  },
+  minimize: {
+    paths: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
   },
 };
 

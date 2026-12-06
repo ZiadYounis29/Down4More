@@ -18,7 +18,19 @@ FillType = Literal['crop', 'blur', 'black']
 AspectPreset = Literal['original', '16:9', '21:9', '4:5', '9:16', '1:1', '4:3', 'custom']
 YtdlpChannel = Literal['stable', 'nightly']
 CollisionMode = Literal['rename', 'overwrite']
-CookiesBrowser = Literal['none', 'chrome', 'firefox', 'edge']
+CookiesBrowser = Literal[
+    'auto',
+    'none',
+    'chrome',
+    'firefox',
+    'edge',
+    'brave',
+    'chromium',
+    'opera',
+    'vivaldi',
+    'safari',
+]
+TrimOutputMode = Literal['joined', 'clips', 'gif']
 
 
 class CaptionTrack(BaseModel):
@@ -122,6 +134,7 @@ class SingleExtras(BaseModel):
 
     fileName: str
     trim: list[TrimSegment] | None = None
+    trimModes: list[TrimOutputMode] | None = None
     frameSize: FrameSizeSettings | None = None
 
 

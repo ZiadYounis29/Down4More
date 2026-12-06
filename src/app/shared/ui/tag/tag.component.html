@@ -1,1 +1,5 @@
-<span class="tag" [class.tag--applied]="variant() === 'applied'">{{ text() }}</span>
+<span
+  class="tag"
+  [class.tag--applied]="variant() === 'applied'"
+  [class.tag--custom]="variant() === 'custom'"
+>{{ text() }}</span>

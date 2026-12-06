@@ -227,8 +227,10 @@ def test_runner_merge_trim_empty() -> None:
 
 
 def test_runner_format_selector() -> None:
-    assert _format_selector('video+audio', '1080p') == 'bestvideo[height<=1080]+bestaudio/best[height<=1080]'
-    assert _format_selector('video-only', '720p') == 'bestvideo[height<=720]'
+    assert _format_selector('video+audio', '1080p') == (
+        'bestvideo[height<=1080]+bestaudio/best[height<=1080]/worstvideo+bestaudio/worst'
+    )
+    assert _format_selector('video-only', '720p') == 'bestvideo[height<=720]/worstvideo'
     assert _format_selector('audio-only', None) == 'bestaudio/best'
 
 
@@ -704,6 +706,19 @@ def test_queue_manager_on_change_called_after_state_update(
     qm._on_change = original
 
 
+def test_queue_manager_enqueue_duplicate_video_creates_distinct_job(qm: DownloadQueueManager) -> None:
+    db = qm._db
+    _insert_item(db, 'd1', 'done')
+    qm.control('dismiss', ['d1'])
+    assert db.list_visible_downloads() == []
+
+    req = DownloadRequest(item=_make_item('d1'), settings=_settings())
+    qm.enqueue([req], _make_settings())
+    visible = db.list_visible_downloads()
+    assert [i.id for i in visible] == ['d1_2']
+    assert visible[0].url == req.item.url
+
+
 def test_queue_manager_resolve_settings_stored_in_item(qm: DownloadQueueManager) -> None:
     # item.catalog lacks '4k' -> resolver falls back to nearest lower ('1080p').
     catalog = DownloadOptionsCatalog(
@@ -753,6 +768,38 @@ def test_processor_moves_caption_sidecar_to_output(tmp_path: Path) -> None:
     sidecar = out_dir / 'My Clip.en.srt'
     assert sidecar.exists()
     assert 'Hello' in sidecar.read_text(encoding='utf-8')
+
+
+def test_processor_embed_captions_uses_container_compatible_codec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader import processor as proc_mod
+
+    recorded: list[list[str]] = []
+
+    def fake_run_ffmpeg(args: list[str], label: str) -> None:
+        recorded.append(args)
+        Path(args[-1]).write_bytes(b'out')
+
+    monkeypatch.setattr(proc_mod, '_run_ffmpeg', fake_run_ffmpeg)
+
+    for fmt, expected_codec in (('mp4', 'mov_text'), ('webm', 'webvtt'), ('mkv', 'srt')):
+        vid = tmp_path / f'clip.{fmt}'
+        vid.write_bytes(b'v')
+        sub = tmp_path / 'clip.en.srt'
+        sub.write_text('1\n00:00:00,000 --> 00:00:01,000\nHi\n', encoding='utf-8')
+        s = DownloadSettings(
+            mode='video+audio',
+            quality='1080p',
+            format=fmt,
+            bitrate=192,
+            captions=CaptionSettings(enabled=True, lang='en', auto=False, separateFile=False),
+        )
+        out_dir = tmp_path / f'out_{fmt}'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out = proc_mod._embed_captions(vid, s, out_dir)
+        assert out.suffix == f'.{fmt}'
+        assert expected_codec in recorded[-1]
 
 
 def test_queue_manager_preserves_temp_dir_on_pause_and_keep_part_on_fail(
@@ -855,3 +902,287 @@ def test_runner_prefers_existing_postprocessed_merged_file(
         on_progress=lambda _: None,
     )
     assert result == [merged_file]
+
+
+def test_runner_combines_video_and_audio_stream_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader.runner import run_download
+
+    info_dict = {
+        'requested_formats': [
+            {'filesize': 80_000},
+            {'filesize': 20_000},
+        ]
+    }
+    updates: list[tuple[str, float, int]] = []
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            self.opts = opts
+
+        def __enter__(self) -> 'FakeYDL':
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def download(self, urls: list[str]) -> None:
+            v_part = str(tmp_path / 'v.mp4')
+            a_part = str(tmp_path / 'a.m4a')
+            hook = self.opts['progress_hooks'][0]
+            hook({'status': 'downloading', 'filename': v_part, 'downloaded_bytes': 40_000, 'total_bytes': 80_000, 'info_dict': info_dict})
+            hook({'status': 'finished', 'filename': v_part, 'downloaded_bytes': 80_000, 'total_bytes': 80_000, 'info_dict': info_dict})
+            hook({'status': 'downloading', 'filename': a_part, 'downloaded_bytes': 10_000, 'total_bytes': 20_000, 'info_dict': info_dict})
+            hook({'status': 'finished', 'filename': a_part, 'downloaded_bytes': 20_000, 'total_bytes': 20_000, 'info_dict': info_dict})
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    dl_item = DownloadItem(
+        **_make_item('m2').model_dump(),
+        status='queued',
+        progress=0,
+        downloadedBytes=0,
+        totalBytes=100_000,
+        settings=_settings(),
+        priority=0,
+    )
+    run_download(
+        item=dl_item,
+        extras=None,
+        settings=_make_settings(),
+        temp_dir=tmp_path,
+        pause_event=threading.Event(),
+        cancel_event=threading.Event(),
+        on_progress=lambda u: updates.append((u.status, u.progress, u.downloadedBytes)),
+    )
+    assert updates == [
+        ('downloading', 40.0, 40_000),
+        ('downloading', 80.0, 80_000),
+        ('downloading', 90.0, 90_000),
+        ('downloading', 100.0, 100_000),
+    ]
+
+
+def test_processor_split_clips_handles_overlapping_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader import processor
+    from backend.schemas import TrimSegment
+
+    src = tmp_path / 'merged.mp4'
+    src.write_bytes(b'video')
+    ffmpeg_calls: list[list[str]] = []
+
+    def fake_run_ffmpeg(args: list[str], label: str) -> None:
+        ffmpeg_calls.append(args)
+        Path(args[-1]).write_bytes(b'clip')
+
+    monkeypatch.setattr(processor, '_run_ffmpeg', fake_run_ffmpeg)
+
+    clips = processor._split_clips(
+        [src],
+        [
+            TrimSegment(startSec=0, endSec=15),
+            TrimSegment(startSec=10, endSec=25),
+            TrimSegment(startSec=40, endSec=50),
+        ],
+        tmp_path,
+        'mp4',
+    )
+    assert len(clips) == 3
+    # Merged ranges: [0..25] (0..25 in merged) and [40..50] (25..35 in merged)
+    assert ffmpeg_calls[0][:4] == ['-ss', '0.0', '-t', '15.0']
+    assert ffmpeg_calls[1][:4] == ['-ss', '10.0', '-t', '15.0']
+    assert ffmpeg_calls[2][:4] == ['-ss', '25.0', '-t', '10.0']
+
+
+def test_processor_multi_mode_joined_clips_gif_with_frame_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader import processor
+    from backend.schemas import FrameCropRegion, FrameSizeSettings, SingleExtras, TrimSegment
+
+    temp_dir = tmp_path / 'tmp'
+    out_dir = tmp_path / 'out'
+    temp_dir.mkdir()
+    src = temp_dir / 'vid.mp4'
+    src.write_bytes(b'video')
+
+    monkeypatch.setattr(processor, '_probe_dimensions', lambda _: (1920, 1080))
+
+    def fake_run_ffmpeg(args: list[str], label: str) -> None:
+        Path(args[-1]).write_bytes(label.encode())
+
+    monkeypatch.setattr(processor, '_run_ffmpeg', fake_run_ffmpeg)
+
+    extras = SingleExtras(
+        fileName='Multi.mp4',
+        trim=[TrimSegment(startSec=0, endSec=10), TrimSegment(startSec=5, endSec=15)],
+        trimModes=['joined', 'clips', 'gif'],
+        frameSize=FrameSizeSettings(
+            fill='blur',
+            aspect='9:16',
+            crop=FrameCropRegion(x=0.25, y=0.0, width=0.5, height=1.0),
+        ),
+    )
+    result = processor.process_media([src], out_dir, 'Multi', _settings(), extras)
+    assert result == out_dir / 'Multi.mp4'
+    assert (out_dir / 'Multi.mp4').exists()
+    assert (out_dir / 'Multi (clip 1).mp4').exists()
+    assert (out_dir / 'Multi (clip 1).gif').exists()
+    assert (out_dir / 'Multi (clip 2).mp4').exists()
+    assert (out_dir / 'Multi (clip 2).gif').exists()
+
+
+def test_processor_gif_only_applies_frame_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader import processor
+    from backend.schemas import FrameCropRegion, FrameSizeSettings, SingleExtras
+
+    temp_dir = tmp_path / 'tmp'
+    out_dir = tmp_path / 'out'
+    temp_dir.mkdir()
+    src = temp_dir / 'vid.mp4'
+    src.write_bytes(b'video')
+    labels: list[str] = []
+
+    monkeypatch.setattr(processor, '_probe_dimensions', lambda _: (1280, 720))
+
+    def fake_run_ffmpeg(args: list[str], label: str) -> None:
+        labels.append(label)
+        Path(args[-1]).write_bytes(label.encode())
+
+    monkeypatch.setattr(processor, '_run_ffmpeg', fake_run_ffmpeg)
+
+    extras = SingleExtras(
+        fileName='Clip.mp4',
+        trim=None,
+        trimModes=['gif'],
+        frameSize=FrameSizeSettings(
+            fill='black',
+            aspect='1:1',
+            crop=FrameCropRegion(x=0.1, y=0.1, width=0.8, height=0.8),
+        ),
+    )
+    result = processor.process_media([src], out_dir, 'Clip', _settings(), extras)
+    assert result == out_dir / 'Clip.gif'
+    assert result.exists()
+    assert 'black' in labels
+    assert 'gif' in labels
+
+
+def test_runner_auto_cookies_detects_browser_and_supports_brave(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader.runner import detect_browser_from_headers, run_download
+
+    assert detect_browser_from_headers('brave', 'Mozilla/5.0 Chrome/120.0.0.0') == 'brave'
+    assert detect_browser_from_headers(None, 'Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0') == 'firefox'
+    assert detect_browser_from_headers(None, 'Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0') == 'edge'
+
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            captured.update(opts)
+
+        def __enter__(self) -> 'FakeYDL':
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def download(self, urls: list[str]) -> None:
+            pass
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    dl_item = DownloadItem(
+        **_make_item('m3').model_dump(),
+        status='queued',
+        progress=0,
+        downloadedBytes=0,
+        totalBytes=None,
+        settings=_settings(),
+        priority=0,
+    )
+    auto_settings = AppSettings(
+        downloadDir=str(tmp_path),
+        maxConcurrent=1,
+        defaultQuality='1080p',
+        defaultFormat='mp4',
+        ytdlpChannel='stable',
+        autoRetries=0,
+        speedLimitKbps=None,
+        collisionMode='rename',
+        keepPartOnFail=True,
+        cookiesBrowser='auto',
+    )
+    run_download(
+        item=dl_item,
+        extras=None,
+        settings=auto_settings,
+        temp_dir=tmp_path,
+        pause_event=threading.Event(),
+        cancel_event=threading.Event(),
+        on_progress=lambda _: None,
+        detected_browser='brave',
+    )
+    assert captured.get('cookiesfrombrowser') == ('brave',)
+
+
+def test_runner_trimmed_download_uses_section_outtmpl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.downloader.runner import run_download
+    from backend.schemas import SingleExtras, TrimSegment
+
+    captured: dict = {}
+
+    class FakeYDL:
+        def __init__(self, opts: dict) -> None:
+            captured.update(opts)
+
+        def __enter__(self) -> 'FakeYDL':
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def download(self, urls: list[str]) -> None:
+            pass
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    dl_item = DownloadItem(
+        **_make_item('m4').model_dump(),
+        status='queued',
+        progress=0,
+        downloadedBytes=0,
+        totalBytes=None,
+        settings=_settings(),
+        priority=0,
+    )
+    run_download(
+        item=dl_item,
+        extras=SingleExtras(
+            fileName='Clip.mp4',
+            trim=[TrimSegment(startSec=0, endSec=10), TrimSegment(startSec=25, endSec=40)],
+            trimModes=['clips'],
+        ),
+        settings=AppSettings(
+            downloadDir=str(tmp_path),
+            maxConcurrent=1,
+            defaultQuality='1080p',
+            defaultFormat='mp4',
+            ytdlpChannel='stable',
+            autoRetries=0,
+            speedLimitKbps=None,
+            collisionMode='rename',
+            keepPartOnFail=True,
+        ),
+        temp_dir=tmp_path,
+        pause_event=threading.Event(),
+        cancel_event=threading.Event(),
+        on_progress=lambda _: None,
+    )
+    assert '%(section_start)s_%(section_end)s' in captured.get('outtmpl', '')

@@ -51,7 +51,7 @@ describe('DownloadInfoComponent', () => {
     const f = create('small', makeItem({ status: 'downloading' }));
     const el = f.nativeElement as HTMLElement;
     expect(el.querySelector('.di-small')).not.toBeNull();
-    expect(el.textContent).toContain('45%');
+    expect(el.textContent).toContain('45.00%');
   });
 
   it('small/queued shows Queued text', () => {

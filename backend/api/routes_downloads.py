@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ..core.sse import format_sse, sse_response
+from ..downloader.runner import detect_browser_from_headers
 from ..schemas import ControlBody, StartDownloadsBody
 
 router = APIRouter(prefix='/api/downloads', tags=['downloads'])
@@ -56,6 +57,12 @@ def start_downloads(body: StartDownloadsBody, request: Request) -> None:
     if qm is None:
         raise HTTPException(status_code=501, detail='QueueManagerService is not wired yet.')
     settings = request.app.state.db.get_settings()
+    if hasattr(qm, 'set_detected_browser'):
+        detected = detect_browser_from_headers(
+            request.headers.get('x-client-browser'),
+            request.headers.get('user-agent'),
+        )
+        qm.set_detected_browser(detected)
     qm.enqueue(body.requests, settings)
     request.app.state.stream_hub.notify()
 

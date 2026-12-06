@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { DownloadRequest, TrimSegment } from '@core/models';
+import { DownloadRequest, FrameSizeSettings } from '@core/models';
 import { DownloadService } from '@core/services/download.service';
 import { defaultDownloadSettings, estimateSizeBytes, sanitizeName } from '@core/utils';
 import { DownloadOptionsComponent } from '@shared/components/download-options';
@@ -8,9 +8,20 @@ import { MediaThumbnailComponent } from '@shared/components/media-thumbnail';
 import { NavButton, NavButtonsComponent, navDownload } from '@shared/components/nav-buttons';
 import { PageContainerComponent } from '@shared/components/page-container';
 import { FileNameComponent } from './components/file-name';
-import { FrameSizeComponent } from './components/frame-size';
 import { TrimVideoComponent } from './components/trim-video';
 import { SingleStateService } from './single-state.service';
+
+function hasCustomFrameSize(fs: FrameSizeSettings): boolean {
+  if (fs.fill !== 'crop' || fs.aspect !== 'original') return true;
+  const c = fs.crop;
+  if (!c) return false;
+  return (
+    Math.abs(c.x) > 0.005 ||
+    Math.abs(c.y) > 0.005 ||
+    Math.abs(c.width - 1) > 0.005 ||
+    Math.abs(c.height - 1) > 0.005
+  );
+}
 
 @Component({
   selector: 'd4m-single',
@@ -19,7 +30,6 @@ import { SingleStateService } from './single-state.service';
     MediaThumbnailComponent,
     FileNameComponent,
     DownloadOptionsComponent,
-    FrameSizeComponent,
     TrimVideoComponent,
     NavButtonsComponent,
   ],
@@ -41,6 +51,7 @@ export class SingleComponent {
   protected readonly frameSize = this.state.frameSize;
   protected readonly trimOn = this.state.trimOn;
   protected readonly segments = this.state.segments;
+  protected readonly trimModes = this.state.trimModes;
   protected readonly starting = signal(false);
   protected readonly error = signal<string | null>(null);
 
@@ -49,15 +60,22 @@ export class SingleComponent {
       this.item().sizeBytes ?? null,
       this.settings(),
       defaultDownloadSettings(this.catalog()),
+      this.item(),
     ),
+  );
+
+  private readonly frameSizeActive = computed(
+    () =>
+      this.settings().mode !== 'audio-only' &&
+      this.trimOn() &&
+      (this.frameSizeOn() || hasCustomFrameSize(this.frameSize())),
   );
 
   private readonly canDownload = computed(() => {
     const trimValid = !this.trimOn() || this.segments().every((s) => s.startSec < s.endSec);
     const fs = this.frameSize();
     const frameValid =
-      this.settings().mode === 'audio-only' ||
-      !this.frameSizeOn() ||
+      !this.frameSizeActive() ||
       fs.aspect !== 'custom' ||
       ((fs.customW ?? 0) > 0 && (fs.customH ?? 0) > 0);
     return trimValid && frameValid;
@@ -94,7 +112,8 @@ export class SingleComponent {
       extras: {
         fileName: `${base}.${s.format}`,
         trim: this.trimOn() && this.segments().length > 0 ? this.segments() : null,
-        frameSize: s.mode !== 'audio-only' && this.frameSizeOn() ? this.frameSize() : null,
+        trimModes: this.trimOn() ? this.trimModes() : null,
+        frameSize: this.frameSizeActive() ? this.frameSize() : null,
       },
     };
   }

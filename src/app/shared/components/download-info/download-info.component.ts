@@ -83,6 +83,10 @@ export class DownloadInfoComponent {
     Math.min(100, Math.max(0, this.item().progress)),
   );
 
+  protected readonly formattedProgress = computed(() =>
+    this.clampedProgress().toFixed(2),
+  );
+
   /** Whether this status allows pausing. */
   protected readonly canPause = computed(() =>
     this.item().status === 'downloading',

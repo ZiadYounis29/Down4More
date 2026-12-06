@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  HostListener,
   computed,
   inject,
   input,
@@ -10,11 +11,32 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { TrimSegment } from '@core/models';
+import { FrameCropRegion, FrameSizeSettings, TrimOutputMode, TrimSegment } from '@core/models';
 import { IconComponent } from '@shared/ui/icon';
 import { TogglePanelComponent } from '@features/single/components/toggle-panel';
+import {
+  ASPECT_OPTIONS,
+  AspectPreset,
+  CORNERS,
+  DEFAULT_SOURCE_ASPECT,
+  DragMode,
+  EDGES,
+  FILL_OPTIONS,
+  FillType,
+  applyCropPointerDrag,
+  defaultFrameSizeSettings,
+  fitCropForRatio,
+  formatCropSummary,
+  nudgeCropByKey,
+  resolveAspectRatio,
+  round1,
+} from '@features/single/components/frame-size/frameSizeMath';
+import { environment } from '../../../../../environments/environment';
 import { formatClock } from './formatClock';
 import { TimeShiftInputComponent } from './time-shift-input.component';
+import { mergePlayRanges, nextSeekTarget, resolvePinTargetIndex } from './trimPlayback';
+
+let nextMaskId = 0;
 
 const SEGMENT_COLORS = [
   '#5EC8FF', // seg 1 - cyan
@@ -47,17 +69,74 @@ export interface TimelineSegment {
 export class TrimVideoComponent {
   readonly open = model(false);
   readonly durationSec = input<number | null>(null);
+  readonly videoUrl = input<string | null>(null);
+  readonly thumbnailUrl = input<string | null>(null);
   readonly segments = model<TrimSegment[]>([]);
+  readonly trimModes = model<TrimOutputMode[]>(['joined']);
+  readonly frameSizeOn = model(false);
+  readonly frameSize = model<FrameSizeSettings>(defaultFrameSizeSettings());
+  readonly sourceAspect = input<number>(DEFAULT_SOURCE_ASPECT);
+  readonly frameSizeDisabled = input(false);
+
+  protected readonly fillOptions = FILL_OPTIONS;
+  protected readonly aspectOptions = ASPECT_OPTIONS;
+  protected readonly cropEdges = EDGES;
+  protected readonly cropCorners = CORNERS;
+  protected readonly trimOutputOptions: readonly { value: TrimOutputMode; label: string }[] = [
+    { value: 'joined', label: 'Merge segments' },
+    { value: 'clips', label: 'Separate clips' },
+    { value: 'gif', label: 'Animated GIF' },
+  ];
+
+  protected readonly safeSourceAspect = computed(() => {
+    const r = this.sourceAspect();
+    return Number.isFinite(r) && r > 0 ? r : DEFAULT_SOURCE_ASPECT;
+  });
+  protected readonly crop = computed<FrameCropRegion>(
+    () => this.frameSize().crop ?? { x: 0, y: 0, width: 1, height: 1 },
+  );
+  protected readonly cropSummary = computed(() => formatCropSummary(this.crop()));
+  protected readonly outsideMaskId = `fs-outside-mask-${++nextMaskId}`;
+  protected readonly cropDragging = signal<DragMode | null>(null);
+  private cropDragStartX = 0;
+  private cropDragStartY = 0;
+  private cropDragStartBox: FrameCropRegion = { x: 0, y: 0, width: 1, height: 1 };
 
   /** -1 = "All segments" overview; 0..n-1 = specific segment index. */
   readonly selectedIndex = signal(-1);
+  private readonly lastTouchedIndex = signal<number | null>(null);
   readonly dragging = signal<{ segIndex: number; which: 'start' | 'end' } | null>(null);
   readonly playing = signal(false);
+  readonly muted = signal(false);
+  readonly volume = signal(1);
+  readonly expanded = signal(false);
+  protected readonly expandedPlaceholderHeight = signal<number | null>(null);
+  private savedScrollY: number | null = null;
+  private readonly trimRootRef = viewChild<ElementRef<HTMLElement>>('trimRoot');
   readonly currentTimeSec = signal(0);
+
+  private readonly videoFailed = signal(false);
+  protected readonly buffering = signal(false);
+  private readonly previewNonce = signal(0);
+  private readonly detectedDurationSec = signal<number | null>(null);
+  private readonly effectiveDuration = computed(() => this.durationSec() ?? this.detectedDurationSec());
+  protected readonly previewKind = computed<'proxy' | 'fallback'>(() => {
+    if (!this.open() || !this.videoUrl()) return 'fallback';
+    return this.videoFailed() ? 'fallback' : 'proxy';
+  });
+  protected readonly proxySrc = computed(() => {
+    const url = this.videoUrl();
+    if (!url || this.previewKind() !== 'proxy') return null;
+    const nonce = this.previewNonce();
+    const bust = nonce > 0 ? `&refresh=true&_=${nonce}` : '';
+    return `${environment.apiBaseUrl}/preview?url=${encodeURIComponent(url)}${bust}`;
+  });
 
   private readonly destroyRef = inject(DestroyRef);
   private playTimer: ReturnType<typeof setInterval> | null = null;
   private readonly trackRef = viewChild<ElementRef<HTMLElement>>('track');
+  private readonly videoElRef = viewChild<ElementRef<HTMLVideoElement>>('videoEl');
+  private readonly stageRef = viewChild<ElementRef<HTMLElement>>('stage');
 
   constructor() {
     this.destroyRef.onDestroy(() => this.stopTimer());
@@ -69,8 +148,11 @@ export class TrimVideoComponent {
     return Math.min(100, Math.max(0, (this.currentTimeSec() / max) * 100));
   });
 
-  protected readonly disabled = computed(() => this.durationSec() == null || this.durationSec()! <= 0);
-  protected readonly maxSec = computed(() => Math.max(0, this.durationSec() ?? 0));
+  protected readonly disabled = computed(() => {
+    const d = this.effectiveDuration();
+    return (d == null || d <= 0) && !this.videoUrl();
+  });
+  protected readonly maxSec = computed(() => Math.max(0, this.effectiveDuration() ?? 0));
 
   /** Active index clamped: -1 for "All segments", or 0..segments.length-1. */
   protected readonly activeIndex = computed(() => {
@@ -149,16 +231,153 @@ export class TrimVideoComponent {
   }
 
   protected playFromStart(): void {
-    const active = this.activeIndex();
-    const list = this.segments();
-    let start = 0;
-    if (active >= 0 && list[active]) {
-      start = list[active].startSec;
-    } else if (list.length > 0) {
-      start = Math.min(...list.map((s) => s.startSec));
-    }
-    this.currentTimeSec.set(start);
+    const start = this.playRanges()[0]?.startSec ?? 0;
+    this.seekTo(start);
     this.startPlayback();
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (this.expanded()) {
+      this.setExpanded(false);
+    }
+  }
+
+  protected toggleMute(): void {
+    const next = !this.muted();
+    this.muted.set(next);
+    const video = this.videoElRef()?.nativeElement;
+    if (video) video.muted = next;
+  }
+
+  protected onVolumeInput(event: Event): void {
+    const val = Number((event.target as HTMLInputElement).value);
+    const clamped = Number.isFinite(val) ? Math.min(1, Math.max(0, val)) : 1;
+    this.volume.set(clamped);
+    const shouldMute = clamped === 0;
+    this.muted.set(shouldMute);
+    const video = this.videoElRef()?.nativeElement;
+    if (video) {
+      video.volume = clamped;
+      video.muted = shouldMute;
+    }
+  }
+
+  protected toggleExpand(): void {
+    this.setExpanded(!this.expanded());
+  }
+
+  private setExpanded(next: boolean): void {
+    if (next) {
+      this.savedScrollY = typeof window !== 'undefined' ? window.scrollY : null;
+      const height = this.trimRootRef()?.nativeElement.offsetHeight ?? 0;
+      this.expandedPlaceholderHeight.set(height > 0 ? height : null);
+      this.expanded.set(true);
+      return;
+    }
+
+    this.expanded.set(false);
+    this.expandedPlaceholderHeight.set(null);
+    const restoreY = this.savedScrollY;
+    this.savedScrollY = null;
+    if (restoreY !== null && typeof window !== 'undefined') {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: restoreY, behavior: 'instant' as ScrollBehavior });
+      });
+    }
+  }
+
+  protected toggleFrameSize(): void {
+    if (this.frameSizeDisabled()) return;
+    const next = !this.frameSizeOn();
+    if (next) {
+      this.pausePlayback();
+    }
+    this.frameSizeOn.set(next);
+  }
+
+  protected toggleTrimMode(mode: TrimOutputMode): void {
+    this.trimModes.update((cur) => {
+      if (cur.includes(mode)) {
+        return cur.length > 1 ? cur.filter((m) => m !== mode) : cur;
+      }
+      return [...cur, mode];
+    });
+  }
+
+  protected setFrameFill(fill: FillType): void {
+    this.frameSize.update((v) => ({ ...v, fill }));
+  }
+
+  protected setFrameAspect(aspect: AspectPreset): void {
+    const srcAspect = this.safeSourceAspect();
+    this.frameSize.update((v) => {
+      const ratio = resolveAspectRatio(aspect, v.customW, v.customH);
+      return { ...v, aspect, crop: fitCropForRatio(ratio, srcAspect) };
+    });
+  }
+
+  protected onFrameCustomChange(dim: 'customW' | 'customH', event: Event): void {
+    const raw = Number((event.target as HTMLInputElement).value);
+    const num = Number.isFinite(raw) && raw > 0 ? round1(raw) : undefined;
+    const srcAspect = this.safeSourceAspect();
+    this.frameSize.update((v) => {
+      const nextW = dim === 'customW' ? num : v.customW;
+      const nextH = dim === 'customH' ? num : v.customH;
+      const ratio = resolveAspectRatio('custom', nextW, nextH);
+      return {
+        ...v,
+        aspect: 'custom',
+        [dim]: num,
+        crop: fitCropForRatio(ratio, srcAspect),
+      };
+    });
+  }
+
+  protected onCropPointerDown(mode: DragMode, event: PointerEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    this.cropDragging.set(mode);
+    this.cropDragStartX = event.clientX;
+    this.cropDragStartY = event.clientY;
+    this.cropDragStartBox = { ...this.crop() };
+  }
+
+  protected onCropPointerMove(event: PointerEvent): void {
+    const mode = this.cropDragging();
+    if (!mode) return;
+    const stage = this.stageRef()?.nativeElement;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const dx = (event.clientX - this.cropDragStartX) / rect.width;
+    const dy = (event.clientY - this.cropDragStartY) / rect.height;
+    this.frameSize.update((v) =>
+      applyCropPointerDrag(v, this.cropDragStartBox, mode, dx, dy, this.safeSourceAspect()),
+    );
+  }
+
+  protected onCropPointerUp(event: PointerEvent): void {
+    if (this.cropDragging()) {
+      (event.target as HTMLElement).releasePointerCapture(event.pointerId);
+      this.cropDragging.set(null);
+    }
+  }
+
+  protected onCropKeyDown(event: KeyboardEvent): void {
+    const nextCrop = nudgeCropByKey(this.crop(), event.key, event.shiftKey);
+    if (!nextCrop) return;
+    event.preventDefault();
+    this.frameSize.update((v) => ({ ...v, crop: nextCrop }));
+  }
+
+  protected refreshPreview(): void {
+    this.pausePlayback();
+    this.videoFailed.set(false);
+    this.buffering.set(true);
+    this.previewNonce.update((n) => n + 1);
   }
 
   protected togglePlay(): void {
@@ -169,20 +388,28 @@ export class TrimVideoComponent {
     }
   }
 
-  protected startFromCurrent(): void {
-    const cur = this.currentTimeSec();
-    const active = this.activeIndex();
-    const list = this.segments();
-    if (active >= 0) {
-      this.updateBound(active, 'start', cur);
-      return;
+  protected pinBound(which: 'start' | 'end'): void {
+    const cur = Math.round(this.currentTimeSec());
+    const target = resolvePinTargetIndex(
+      this.segments(),
+      this.activeIndex(),
+      cur,
+      this.lastTouchedIndex(),
+    );
+    this.lastTouchedIndex.set(target);
+    this.updateBound(target, which, cur);
+  }
+
+  protected stepTime(deltaSec: number): void {
+    const max = this.maxSec();
+    if (max <= 0) return;
+    const video = this.previewKind() === 'proxy' ? this.videoElRef()?.nativeElement : undefined;
+    const base = video && Number.isFinite(video.currentTime) ? video.currentTime : this.currentTimeSec();
+    const next = Math.min(max, Math.max(0, base + deltaSec));
+    if (video) {
+      video.currentTime = next;
     }
-    if (list.length === 0) {
-      this.updateBound(0, 'start', cur);
-      return;
-    }
-    const containing = list.findIndex((s) => cur >= s.startSec && cur < s.endSec);
-    this.updateBound(containing >= 0 ? containing : 0, 'start', cur);
+    this.currentTimeSec.set(Math.round(next));
   }
 
   protected onTrackClick(event: MouseEvent): void {
@@ -193,19 +420,87 @@ export class TrimVideoComponent {
     const rect = track.getBoundingClientRect();
     if (rect.width <= 0) return;
     const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-    this.currentTimeSec.set(Math.round(ratio * this.maxSec()));
+    this.seekTo(Math.round(ratio * this.maxSec()));
+  }
+
+  protected onVideoLoadedMetadata(): void {
+    const dur = this.videoElRef()?.nativeElement?.duration;
+    if (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) {
+      this.detectedDurationSec.set(Math.round(dur));
+    }
+  }
+
+  protected onVideoTimeUpdate(): void {
+    const video = this.videoElRef()?.nativeElement;
+    if (!video || video.seeking) return;
+    const rawTime = video.currentTime;
+    this.currentTimeSec.set(Math.floor(rawTime));
+    if (!this.playing()) return;
+
+    const jumpTo = nextSeekTarget(rawTime, this.playRanges());
+    if (jumpTo !== null) {
+      this.seekTo(jumpTo);
+    }
+  }
+
+  protected onVideoWaiting(): void {
+    this.buffering.set(true);
+  }
+
+  protected onVideoReady(): void {
+    this.buffering.set(false);
+  }
+
+  protected onVideoPlay(): void {
+    this.playing.set(true);
+    this.buffering.set(false);
+  }
+
+  protected onVideoPause(): void {
+    this.playing.set(false);
+    this.buffering.set(false);
+  }
+
+  protected onVideoError(): void {
+    this.videoFailed.set(true);
+    this.buffering.set(false);
+    this.pausePlayback();
+  }
+
+  private seekTo(sec: number): void {
+    this.currentTimeSec.set(sec);
+    if (this.previewKind() === 'proxy') {
+      const video = this.videoElRef()?.nativeElement;
+      if (video) video.currentTime = sec;
+    }
   }
 
   private startPlayback(): void {
     if (this.maxSec() <= 0) return;
+    if (this.previewKind() === 'proxy') {
+      const video = this.videoElRef()?.nativeElement;
+      if (video) {
+        video.volume = this.volume();
+        video.muted = this.muted();
+        this.playing.set(true);
+        void video.play().catch((err: unknown) => {
+          if ((err as { name?: string } | null)?.name === 'AbortError') return;
+          this.onVideoError();
+        });
+        return;
+      }
+    }
     this.stopTimer();
     this.playing.set(true);
     this.playTimer = setInterval(() => this.tickPlayback(), 1000);
   }
 
-  private pausePlayback(): void {
+  protected pausePlayback(): void {
     this.stopTimer();
     this.playing.set(false);
+    if (this.previewKind() === 'proxy') {
+      this.videoElRef()?.nativeElement?.pause();
+    }
   }
 
   private stopTimer(): void {
@@ -215,33 +510,34 @@ export class TrimVideoComponent {
     }
   }
 
-  private tickPlayback(): void {
-    const active = this.activeIndex();
-    const list = this.segments();
-    const endLimit =
-      active >= 0 && list[active]
-        ? list[active].endSec
-        : list.length > 0
-          ? Math.max(...list.map((s) => s.endSec))
-          : this.maxSec();
+  private playRanges(): TrimSegment[] {
+    return mergePlayRanges(this.segments(), this.activeIndex(), this.maxSec());
+  }
 
+  private tickPlayback(): void {
     const next = this.currentTimeSec() + 1;
-    if (next > endLimit) {
-      this.pausePlayback();
-      return;
+    const jumpTo = nextSeekTarget(next, this.playRanges());
+    this.currentTimeSec.set(jumpTo ?? next);
+  }
+
+  protected touchSegment(index: number): void {
+    if (index >= 0) {
+      this.lastTouchedIndex.set(index);
     }
-    this.currentTimeSec.set(next);
   }
 
   protected selectSegment(index: number): void {
     this.selectedIndex.set(index);
+    this.touchSegment(index);
   }
 
   protected addSegment(): void {
     const max = this.maxSec();
     const next = [...this.segments(), { startSec: 0, endSec: max }];
     this.segments.set(next);
-    this.selectedIndex.set(next.length - 1);
+    const idx = next.length - 1;
+    this.selectedIndex.set(idx);
+    this.lastTouchedIndex.set(idx);
   }
 
   protected removeSegment(index: number, event: Event): void {
@@ -252,6 +548,11 @@ export class TrimVideoComponent {
     this.segments.set(next);
     if (next.length === 0 || this.selectedIndex() >= next.length) {
       this.selectedIndex.set(next.length - 1);
+    }
+    const touched = this.lastTouchedIndex();
+    if (touched !== null) {
+      if (next.length === 0) this.lastTouchedIndex.set(null);
+      else if (touched >= next.length) this.lastTouchedIndex.set(next.length - 1);
     }
   }
 
@@ -272,6 +573,7 @@ export class TrimVideoComponent {
   protected onKnobPointerDown(segIndex: number, which: 'start' | 'end', event: PointerEvent): void {
     event.preventDefault();
     (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    this.touchSegment(segIndex);
     this.dragging.set({ segIndex, which });
   }
 
@@ -296,6 +598,7 @@ export class TrimVideoComponent {
   }
 
   protected onSegmentTimeChange(segIndex: number, which: 'start' | 'end', sec: number): void {
+    this.touchSegment(segIndex);
     this.updateBound(segIndex, which, sec);
   }
 

@@ -26,9 +26,12 @@ export interface FrameSizeSettings {
   crop?: FrameCropRegion;
 }
 
+export type TrimOutputMode = 'joined' | 'clips' | 'gif';
+
 export interface SingleExtras {
   fileName: string; // full name with extension
   trim?: TrimSegment[] | null; // null = the whole video
+  trimModes?: TrimOutputMode[] | null;
   frameSize?: FrameSizeSettings | null; // null = original frame
 }
 

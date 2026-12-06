@@ -17,4 +17,9 @@
     background: var(--color-accent);
     color: var(--color-action-fg);
   }
+
+  &--custom {
+    background: color-mix(in srgb, var(--color-text) 18%, transparent);
+    color: var(--color-text);
+  }
 }

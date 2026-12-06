@@ -100,4 +100,50 @@ describe('PlaylistOptionsComponent', () => {
       "Couldn't start the downloads. Try again.",
     );
   });
+
+  it('shows red tag for custom overrides, gray for global, and highlights Add to global only when selection has overrides', async () => {
+    const state = TestBed.inject(PlaylistStateService);
+    const fixture = TestBed.createComponent(PlaylistOptionsComponent);
+    fixture.detectChanges();
+
+    const addToGlobalBtn = fixture.nativeElement.querySelector(
+      '.opt__to-global',
+    ) as HTMLButtonElement;
+    expect(addToGlobalBtn.disabled).toBe(true);
+
+    // Select p-1 and apply per-video settings
+    state.selectedIds.set(['p-1']);
+    state.draft.update((d) => ({ ...d, quality: '720p' }));
+    state.apply();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(state.isCustom('p-1')).toBe(true);
+    expect(addToGlobalBtn.disabled).toBe(false);
+    expect(addToGlobalBtn.classList.contains('btn--primary')).toBe(true);
+    expect(fixture.nativeElement.querySelectorAll('.tag--applied').length).toBe(1);
+    expect(fixture.nativeElement.querySelectorAll('.tag--custom').length).toBeGreaterThan(0);
+
+    // Selecting only a global row (p-2) keeps Add to global disabled
+    state.selectedIds.set(['p-2']);
+    fixture.detectChanges();
+    expect(addToGlobalBtn.disabled).toBe(true);
+
+    // Re-select p-1 and click Add to global -> opens confirmation popover near button
+    state.selectedIds.set(['p-1']);
+    fixture.detectChanges();
+    addToGlobalBtn.click();
+    fixture.detectChanges();
+    const dialog = fixture.nativeElement.querySelector('[role="alertdialog"]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain('Are you sure you want to add items to global?');
+
+    // Confirm -> returns p-1 back to global
+    const confirmBtn = dialog.querySelector('.btn--primary') as HTMLButtonElement;
+    confirmBtn.click();
+    fixture.detectChanges();
+    expect(state.isCustom('p-1')).toBe(false);
+    expect(fixture.nativeElement.querySelector('[role="alertdialog"]')).toBeNull();
+  });
 });

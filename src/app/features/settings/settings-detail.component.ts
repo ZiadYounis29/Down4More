@@ -20,6 +20,7 @@ const SECTION_TITLES: Record<SettingsSectionId, string> = {
   defaults: 'Download Defaults',
   downloads: 'Network & Downloads',
   notifications: 'Notifications',
+  popups: 'Popups',
 };
 
 @Component({
@@ -66,6 +67,8 @@ export class SettingsDetailComponent {
     '720p',
     '480p',
     '360p',
+    '240p',
+    '144p',
   ].map((q) => ({ value: q, label: q }));
 
   protected readonly videoFormatOptions: Option<string>[] = ['mp4', 'mkv', 'webm'].map((f) => ({
@@ -115,10 +118,16 @@ export class SettingsDetailComponent {
   ];
 
   protected readonly cookiesOptions: Option<CookiesBrowser>[] = [
-    { value: 'none', label: 'Off (v1 default)' },
-    { value: 'chrome', label: 'Chrome (v2)' },
-    { value: 'firefox', label: 'Firefox (v2)' },
-    { value: 'edge', label: 'Edge (v2)' },
+    { value: 'auto', label: 'Auto (this browser)' },
+    { value: 'none', label: 'Off' },
+    { value: 'chrome', label: 'Chrome' },
+    { value: 'firefox', label: 'Firefox' },
+    { value: 'brave', label: 'Brave' },
+    { value: 'edge', label: 'Edge' },
+    { value: 'chromium', label: 'Chromium' },
+    { value: 'opera', label: 'Opera' },
+    { value: 'vivaldi', label: 'Vivaldi' },
+    { value: 'safari', label: 'Safari' },
   ];
 
   protected onDownloadDirInput(event: Event): void {

@@ -9,6 +9,7 @@ import {
 import { FetchInfoService } from '@core/services/fetch-info.service';
 import { SettingsService } from '@core/services/settings.service';
 import {
+  defaultDownloadSettings,
   estimateSizeBytes,
   formatSize,
   sameSettings,
@@ -67,11 +68,25 @@ export class PlaylistStateService {
   });
 
   private defaultsFor(item: MediaItem): DownloadSettings {
-    return this.prefs.defaultSettingsFor(this.catalogFor(item));
+    const g = this.globalSettings();
+    const resolved = defaultDownloadSettings(this.catalogFor(item), {
+      mode: g.mode,
+      quality: g.quality ?? undefined,
+      videoFormat: g.mode === 'audio-only' ? undefined : g.format,
+      audioFormat: g.mode === 'audio-only' ? g.format : undefined,
+      bitrate: g.bitrate ?? undefined,
+    });
+    return { ...resolved, captions: g.captions };
   }
 
   /** what the options panel currently shows (two-way bound to d4m-download-options) */
   readonly draft = linkedSignal<FetchResult, DownloadSettings>({
+    source: this.result,
+    computation: (r) => this.prefs.defaultSettingsFor(r.catalog),
+  });
+
+  /** the active global settings applied to all non-custom items */
+  readonly globalSettings = linkedSignal<FetchResult, DownloadSettings>({
     source: this.result,
     computation: (r) => this.prefs.defaultSettingsFor(r.catalog),
   });
@@ -82,7 +97,7 @@ export class PlaylistStateService {
     computation: (r) => this.prefs.defaultSettingsFor(r.catalog),
   });
 
-  /** settings stamped on a row by Apply. A missing id means the row still has default */
+  /** settings stamped on a row by Apply. A missing id means the row follows global */
   readonly applied = linkedSignal<FetchResult, Record<string, DownloadSettings>>({
     source: this.result,
     computation: () => ({}),
@@ -91,10 +106,23 @@ export class PlaylistStateService {
   /** true when the panel differs from what was last applied */
   readonly dirty = computed(() => !sameSettings(this.draft(), this.appliedDraft()));
 
-  /** text for the row tag: null = "Default", otherwise e.g. "1080p · mp4" */
-  tagFor(id: string): string | null {
-    const s = this.applied()[id];
-    return s ? settingsTag(s) : null;
+  /** true when at least one chosen item has per-video custom settings */
+  readonly hasCustomSettings = computed(() =>
+    this.chosenItems().some((i) => Boolean(this.applied()[i.id])),
+  );
+
+  /** true when at least one selected item has per-video custom settings */
+  readonly canReturnToGlobal = computed(() =>
+    this.selectedIds().some((id) => Boolean(this.applied()[id])),
+  );
+
+  isCustom(id: string): boolean {
+    return Boolean(this.applied()[id]);
+  }
+
+  /** text for the row tag showing the active quality & format, e.g. "1080p · mp4" */
+  tagFor(id: string): string {
+    return settingsTag(this.settingsFor(id));
   }
 
   settingsFor(id: string): DownloadSettings {
@@ -105,17 +133,35 @@ export class PlaylistStateService {
   sizeFor(id: string): number | null {
     const item = this.chosenItems().find((i) => i.id === id);
     if (!item) return null;
-    const applied = this.applied()[id];
-    if (!applied) return item.sizeBytes ?? null;
-    return estimateSizeBytes(item.sizeBytes ?? null, applied, this.defaultsFor(item));
+    const applied = this.applied()[id] ?? this.defaultsFor(item);
+    return estimateSizeBytes(item.sizeBytes ?? null, applied, this.defaultsFor(item), item);
   }
 
-  /** Apply: stamp the draft on every target row. Frontend only, no backend call. */
+  /** Apply: global mode updates globalSettings without touching custom rows; selection mode stamps selected rows. */
   apply(): void {
     const s = this.draft();
+    if (this.isGlobal()) {
+      this.globalSettings.set(s);
+      this.appliedDraft.set(s);
+      return;
+    }
     const stamp = Object.fromEntries(this.targetItems().map((i) => [i.id, s]));
     this.applied.update((a) => ({ ...a, ...stamp }));
     this.appliedDraft.set(s);
+  }
+
+  /** Return selected (or all, in Global mode) custom videos back to global settings. */
+  returnToGlobal(): void {
+    if (this.isGlobal()) {
+      this.applied.set({});
+      return;
+    }
+    const sel = new Set(this.selectedIds());
+    this.applied.update((cur) => {
+      const next = { ...cur };
+      for (const id of sel) delete next[id];
+      return next;
+    });
   }
 
   /** what Download sends: one request per chosen video, each with its own settings */

@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable, NgZone } from '@angular/core';
 import { Observable, shareReplay } from 'rxjs';
 import {
@@ -9,6 +9,7 @@ import {
 } from '@core/models';
 import { environment } from '../../../environments/environment';
 import { ApiService } from './api.service';
+import { detectClientBrowser } from './settings.service';
 
 @Injectable({ providedIn: 'root' })
 export class HttpApiService extends ApiService {
@@ -41,7 +42,9 @@ export class HttpApiService extends ApiService {
   }
 
   startDownloads(requests: DownloadRequest[]): Observable<void> {
-    return this.http.post<void>(`${this.base}/downloads`, { requests });
+    const browser = detectClientBrowser();
+    const headers = browser ? new HttpHeaders({ 'X-Client-Browser': browser }) : undefined;
+    return this.http.post<void>(`${this.base}/downloads`, { requests }, { headers });
   }
 
   downloads$(): Observable<DownloadItem[]> {

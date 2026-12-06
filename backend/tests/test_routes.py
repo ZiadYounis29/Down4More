@@ -124,3 +124,16 @@ def test_routes_end_to_end_wiring() -> None:
         assert ytdlp_res.status_code == 200
         assert ytdlp_res.json()['channel'] == 'nightly'
         assert 'updateAvailable' in ytdlp_res.json()
+
+
+def test_ytdlp_version_normalization(monkeypatch) -> None:
+    from backend.api import routes_settings
+
+    monkeypatch.setattr(routes_settings, '_installed_ytdlp_version', lambda: '2026.12.06')
+    monkeypatch.setattr(routes_settings, '_latest_ytdlp_version', lambda _ch: '2026.12.6')
+
+    app = create_app(db=Database(':memory:'), extractor=StubExtractor(), queue_manager=StubQueueManager())
+    with TestClient(app) as client:
+        res = client.get('/api/settings/ytdlp')
+        assert res.status_code == 200
+        assert res.json()['updateAvailable'] is False

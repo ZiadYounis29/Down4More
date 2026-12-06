@@ -216,6 +216,23 @@ def test_prioritize_enrichment_and_stream_enrichment(monkeypatch: pytest.MonkeyP
     assert set(enriched_ids) == {'a', 'b', 'c'}
 
 
+def test_parse_video_info_prefers_exact_filesize_over_hls_tbr() -> None:
+    info = {
+        'id': 'hls1',
+        'webpage_url': 'https://www.youtube.com/watch?v=hls1',
+        'title': 'HLS vs DASH',
+        'duration': 1000,
+        'formats': [
+            # HLS stream with inflated tbr and no filesize
+            {'ext': 'mp4', 'vcodec': 'vp09', 'acodec': 'none', 'height': 360, 'tbr': 500, 'filesize': None},
+            # Actual DASH stream with exact filesize
+            {'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'none', 'height': 360, 'tbr': 200, 'filesize': 25_000_000},
+        ],
+    }
+    item, _ = parse_video_info(info)
+    assert item.videoSizes == {'360p': 25_000_000}
+
+
 def test_create_app_wires_default_extractor() -> None:
     from fastapi.testclient import TestClient
 
@@ -224,3 +241,32 @@ def test_create_app_wires_default_extractor() -> None:
     app = create_app(db=Database(':memory:'))
     with TestClient(app):
         assert isinstance(app.state.extractor, YtDlpExtractorService)
+
+
+def test_resolve_preview_stream_picks_lowest_muxed_mp4(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeYDL:
+        def __init__(self, opts: dict[str, Any]) -> None:
+            pass
+
+        def __enter__(self) -> 'FakeYDL':
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def extract_info(self, url: str, download: bool = False) -> dict[str, Any]:
+            return {
+                'id': 'p1',
+                'formats': [
+                    {'url': 'https://cdn/1080.mp4', 'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'none', 'height': 1080, 'tbr': 2000},
+                    {'url': 'https://cdn/720-mux.mp4', 'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'mp4a', 'height': 720, 'tbr': 900},
+                    {'url': 'https://cdn/360-mux.mp4', 'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'mp4a', 'height': 360, 'tbr': 350},
+                ],
+                'http_headers': {'User-Agent': 'test'},
+            }
+
+    monkeypatch.setattr(yt_dlp, 'YoutubeDL', FakeYDL)
+    svc = YtDlpExtractorService(backoff_base_sec=0.0)
+    stream_url, headers = svc.resolve_preview_stream('https://example.com/v1')
+    assert stream_url == 'https://cdn/360-mux.mp4'
+    assert headers == {'User-Agent': 'test'}

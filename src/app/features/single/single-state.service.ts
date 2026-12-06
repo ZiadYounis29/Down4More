@@ -1,5 +1,11 @@
 import { computed, inject, Injectable, linkedSignal } from '@angular/core';
-import { DownloadSettings, FetchResult, FrameSizeSettings, TrimSegment } from '@core/models';
+import {
+  DownloadSettings,
+  FetchResult,
+  FrameSizeSettings,
+  TrimOutputMode,
+  TrimSegment,
+} from '@core/models';
 import { FetchInfoService } from '@core/services/fetch-info.service';
 import { SettingsService } from '@core/services/settings.service';
 import { defaultDownloadSettings, sanitizeName } from '@core/utils';
@@ -42,5 +48,10 @@ export class SingleStateService {
   readonly segments = linkedSignal<FetchResult, TrimSegment[]>({
     source: this.result,
     computation: () => [],
+  });
+
+  readonly trimModes = linkedSignal<FetchResult, TrimOutputMode[]>({
+    source: this.result,
+    computation: () => ['joined'],
   });
 }

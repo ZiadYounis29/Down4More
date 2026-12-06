@@ -53,13 +53,29 @@ describe('PlaylistStateService and route guards', () => {
     state.apply();
     expect(state.dirty()).toBe(false);
     expect(state.tagFor('p-1')).toBe('720p · mp4');
-    expect(state.tagFor('p-3')).toBeNull();
+    expect(state.tagFor('p-3')).toBe('1080p · mp4');
 
     // requests() always includes all chosen videos even while specific rows are ticked for Apply
     const reqs = state.requests();
     expect(reqs).toHaveLength(9);
     expect(reqs.find((r) => r.item.id === 'p-1')!.settings.quality).toBe('720p');
     expect(reqs.find((r) => r.item.id === 'p-3')!.settings.quality).toBe('1080p');
+
+    // Global apply does not overwrite per-video custom overrides
+    state.selectedIds.set([]);
+    state.draft.update((d) => ({ ...d, quality: '480p' }));
+    state.apply();
+    expect(state.isCustom('p-1')).toBe(true);
+    expect(state.tagFor('p-1')).toBe('720p · mp4');
+    expect(state.isCustom('p-3')).toBe(false);
+    expect(state.tagFor('p-3')).toBe('480p · mp4');
+
+    // returnToGlobal resets selected custom videos back to global
+    state.selectedIds.set(['p-1']);
+    expect(state.canReturnToGlobal()).toBe(true);
+    state.returnToGlobal();
+    expect(state.isCustom('p-1')).toBe(false);
+    expect(state.tagFor('p-1')).toBe('480p · mp4');
   });
 
   it('computes sizeFor (original, scaled on apply, null) and summary text', () => {

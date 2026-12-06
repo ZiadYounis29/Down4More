@@ -7,7 +7,33 @@ import { environment } from '../../../environments/environment';
 export type YtdlpChannel = 'stable' | 'nightly';
 export type CollisionMode = 'rename' | 'overwrite';
 export type DefaultCaptionsChoice = 'off' | 'auto' | 'en' | 'ar' | 'es';
-export type CookiesBrowser = 'none' | 'chrome' | 'firefox' | 'edge';
+export type CookiesBrowser =
+  | 'auto'
+  | 'none'
+  | 'chrome'
+  | 'firefox'
+  | 'edge'
+  | 'brave'
+  | 'chromium'
+  | 'opera'
+  | 'vivaldi'
+  | 'safari';
+
+export function detectClientBrowser(): Exclude<CookiesBrowser, 'auto' | 'none'> | null {
+  if (typeof navigator === 'undefined') return null;
+  const nav = navigator as Navigator & { brave?: unknown };
+  if (nav.brave) return 'brave';
+  const ua = (navigator.userAgent || '').toLowerCase();
+  if (ua.includes('firefox/')) return 'firefox';
+  if (ua.includes('edg/') || ua.includes('edge/')) return 'edge';
+  if (ua.includes('opr/') || ua.includes('opera/')) return 'opera';
+  if (ua.includes('vivaldi/')) return 'vivaldi';
+  if (ua.includes('brave')) return 'brave';
+  if (ua.includes('chromium/')) return 'chromium';
+  if (ua.includes('chrome/') || ua.includes('crios/')) return 'chrome';
+  if (ua.includes('safari/')) return 'safari';
+  return null;
+}
 
 export interface UserSettings {
   // yt-dlp
@@ -34,6 +60,8 @@ export interface UserSettings {
   notifyOnComplete: boolean;
   notifyOnError: boolean;
   playSound: boolean;
+  // Popups
+  confirmReturnToGlobal: boolean;
 }
 
 const STORAGE_KEY = 'd4m.settings';
@@ -59,7 +87,23 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   notifyOnComplete: true,
   notifyOnError: true,
   playSound: false,
+  confirmReturnToGlobal: true,
 };
+
+function isNewerVersion(latest: string | null, current: string | null): boolean {
+  if (!latest) return false;
+  if (!current) return true;
+  const a = latest.match(/\d+/g)?.map(Number) ?? [];
+  const b = current.match(/\d+/g)?.map(Number) ?? [];
+  const len = Math.max(a.length, b.length);
+  if (len === 0) return latest !== current;
+  for (let i = 0; i < len; i++) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av !== bv) return av > bv;
+  }
+  return false;
+}
 
 @Injectable({ providedIn: 'root' })
 export class SettingsService {
@@ -71,11 +115,9 @@ export class SettingsService {
   readonly latestYtdlpVersion = signal<string | null>(
     environment.useMockApi ? '2025.12.04 (mock)' : null,
   );
-  readonly ytdlpUpdateAvailable = computed(() => {
-    const latest = this.latestYtdlpVersion();
-    const cur = this.ytdlpVersion();
-    return Boolean(latest && cur !== latest);
-  });
+  readonly ytdlpUpdateAvailable = computed(() =>
+    isNewerVersion(this.latestYtdlpVersion(), this.ytdlpVersion()),
+  );
   readonly updatingYtdlp = signal(false);
   readonly ytdlpMessage = signal<string | null>(null);
 

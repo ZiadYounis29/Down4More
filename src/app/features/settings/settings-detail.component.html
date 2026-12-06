@@ -227,8 +227,8 @@
 
         <div class="sd__row">
           <div class="sd__info">
-            <span class="sd__label">Browser cookies (v2)</span>
-            <span class="sd__hint">For age-restricted or private videos when enabled in backend</span>
+            <span class="sd__label">Browser cookies</span>
+            <span class="sd__hint">Used during downloads for throttled, age-restricted, or private videos (skipped on fetch)</span>
           </div>
           <d4m-select
             [value]="prefs.settings().cookiesBrowser"
@@ -316,6 +316,27 @@
             (click)="prefs.update({ playSound: !prefs.settings().playSound })"
           >
             {{ prefs.settings().playSound ? 'On' : 'Off' }}
+          </button>
+        </div>
+      </div>
+    }
+
+    @case ('popups') {
+      <div class="sd__rows">
+        <div class="sd__row">
+          <div class="sd__info">
+            <span class="sd__label">Confirm "Add to global"</span>
+            <span class="sd__hint">Ask before returning custom playlist videos to global settings</span>
+          </div>
+          <button
+            type="button"
+            class="pill sd__toggle"
+            role="switch"
+            [attr.aria-checked]="prefs.settings().confirmReturnToGlobal"
+            [attr.aria-pressed]="prefs.settings().confirmReturnToGlobal"
+            (click)="prefs.update({ confirmReturnToGlobal: !prefs.settings().confirmReturnToGlobal })"
+          >
+            {{ prefs.settings().confirmReturnToGlobal ? 'On' : 'Off' }}
           </button>
         </div>
       </div>

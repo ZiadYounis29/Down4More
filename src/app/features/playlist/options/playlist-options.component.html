@@ -12,6 +12,26 @@
       [summary]="state.summary()"
       [(selectedIds)]="state.selectedIds"
     >
+      <d4m-confirm-popover
+        toolbar
+        placement="bottom"
+        [(open)]="confirmReturnOpen"
+        message="Are you sure you want to add items to global?"
+        confirmLabel="Yes"
+        (confirmed)="state.returnToGlobal()"
+      >
+        <button
+          type="button"
+          class="btn btn--sm opt__to-global"
+          [class.btn--primary]="state.canReturnToGlobal()"
+          [class.btn--ghost]="!state.canReturnToGlobal()"
+          [disabled]="!state.canReturnToGlobal()"
+          (click)="onAddToGlobalClick($event)"
+        >
+          Add to global
+        </button>
+      </d4m-confirm-popover>
+
       <ng-template d4mItem let-item let-sel="selected" let-toggle="toggle">
         <d4m-media-thumbnail
           variant="option-select"
@@ -20,6 +40,7 @@
           (selectedChange)="toggle()"
           [showCheckbox]="!state.isGlobal()"
           [appliedTag]="state.tagFor(asMediaItem(item).id)"
+          [tagVariantOverride]="state.isCustom(asMediaItem(item).id) ? 'applied' : 'custom'"
           [sizeOverride]="state.sizeFor(asMediaItem(item).id)"
         />
       </ng-template>

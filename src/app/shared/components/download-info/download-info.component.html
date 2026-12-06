@@ -20,7 +20,7 @@
       <div class="di-small__titlerow">
         <p class="di-small__title" [title]="item().title">{{ item().title }}</p>
         @if (item().status === 'downloading' || item().status === 'paused' || item().status === 'processing') {
-          <span class="di-small__percent">{{ clampedProgress() }}%</span>
+          <span class="di-small__percent">{{ formattedProgress() }}%</span>
         }
       </div>
 
@@ -134,7 +134,7 @@
       @if (isProcessing()) {
         <p class="di-big__percent">Processing…</p>
       } @else {
-        <p class="di-big__percent">{{ clampedProgress() }}%</p>
+        <p class="di-big__percent">{{ formattedProgress() }}%</p>
       }
       <p class="di-big__speed">{{ displaySpeed() }} &nbsp;·&nbsp; {{ displayProgress() }} &nbsp;·&nbsp; ETA {{ displayEta() }}</p>
     </div>

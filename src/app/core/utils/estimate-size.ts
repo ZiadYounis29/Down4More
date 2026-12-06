@@ -1,4 +1,4 @@
-import { DownloadSettings } from '@core/models';
+import { DownloadSettings, MediaItem } from '@core/models';
 
 /** Assumed fraction of a video+audio file's size that is audio at the default bitrate. */
 const AUDIO_SHARE = 0.08;
@@ -11,18 +11,36 @@ const QUALITY_FACTOR: Record<string, number> = {
   '720p': 0.55,
   '480p': 0.3,
   '360p': 0.15,
+  '240p': 0.08,
+  '144p': 0.04,
 };
 
 /**
- * Re-estimates file size by scaling `baselineBytes` (the size at `baselineSettings`)
- * to reflect `settings`. Returns null when `baselineBytes` is null.
- * (Decisions spec §2.1)
+ * Re-estimates file size for `settings`, preferring exact per-stream sizes from
+ * `item.videoSizes` / `item.audioSizes` when available and falling back to scaling
+ * `baselineBytes` relative to `baselineSettings`.
  */
 export function estimateSizeBytes(
   baselineBytes: number | null,
   settings: DownloadSettings,
   baselineSettings: DownloadSettings,
+  item?: Pick<MediaItem, 'videoSizes' | 'audioSizes'>,
 ): number | null {
+  const vSizes = item?.videoSizes ?? null;
+  const aSizes = item?.audioSizes ?? null;
+  const bitrateKey = settings.bitrate ?? baselineSettings.bitrate ?? 192;
+
+  if (settings.mode === 'audio-only' && aSizes && aSizes[bitrateKey] != null) {
+    return aSizes[bitrateKey];
+  }
+  if (settings.mode === 'video-only' && vSizes && settings.quality && vSizes[settings.quality] != null) {
+    return vSizes[settings.quality];
+  }
+  if (settings.mode === 'video+audio' && vSizes && settings.quality && vSizes[settings.quality] != null) {
+    const aBytes = aSizes?.[bitrateKey] ?? (aSizes ? Object.values(aSizes)[0] ?? 0 : 0);
+    return vSizes[settings.quality] + aBytes;
+  }
+
   if (baselineBytes == null) return null;
 
   const quality = QUALITY_FACTOR[settings.quality ?? ''] ?? 1.0;

@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from ..schemas import DownloadSettings, SingleExtras, TrimSegment
+from .runner import _merge_trim_segments
 
 _INVALID_FILENAME_CHARS = re.compile(r'[\\/*?:"<>|\x00-\x1f]')
 
@@ -124,10 +125,25 @@ def _target_aspect(frame_size) -> float | None:
     return _ASPECT_MAP.get(frame_size.aspect)
 
 
+def _encode_args(input_path: Path, target_ext: str) -> list[str]:
+    """Return fast video/audio encoding flags matching ``target_ext``."""
+    ext = target_ext.lower().lstrip('.')
+    in_ext = input_path.suffix.lower()
+    if ext == 'webm':
+        audio = ['-c:a', 'copy'] if in_ext == '.webm' else ['-c:a', 'libopus', '-b:a', '128k']
+        return [
+            '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '4',
+            '-row-mt', '1', '-crf', '30', '-b:v', '0', *audio,
+        ]
+    audio = ['-c:a', 'copy'] if in_ext != '.webm' else ['-c:a', 'aac', '-b:a', '192k']
+    return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', *audio]
+
+
 def _apply_frame_size(
     input_path: Path,
     frame_size,
     output_dir: Path,
+    target_ext: str | None = None,
 ) -> Path:
     """Apply crop / blur / black fill with even-pixel clamping.
 
@@ -148,19 +164,21 @@ def _apply_frame_size(
         ch = max(2, ch)
 
     target = _target_aspect(frame_size)
-    output = output_dir / f'_processed_{input_path.name}'
+    ext = (target_ext or input_path.suffix.lstrip('.') or 'mp4').lower()
+    output = output_dir / f'_processed_{input_path.stem}.{ext}'
+    enc_args = _encode_args(input_path, ext)
 
     if frame_size.fill == 'crop':
         # Just crop to the region.
         vf = f'crop={cw}:{ch}:{cx}:{cy}'
-        _run_ffmpeg(['-i', str(input_path), '-vf', vf, '-c:a', 'copy', str(output)], 'crop')
+        _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'crop')
 
     elif frame_size.fill == 'black':
         # Crop region first, then scale + pad to target aspect with black.
         if target is None:
             # No aspect target: just crop.
             vf = f'crop={cw}:{ch}:{cx}:{cy}'
-            _run_ffmpeg(['-i', str(input_path), '-vf', vf, '-c:a', 'copy', str(output)], 'black-crop')
+            _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'black-crop')
         else:
             crop_w, crop_h = cw, ch
             crop_aspect = crop_w / crop_h
@@ -178,25 +196,26 @@ def _apply_frame_size(
                 f'scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=decrease,'
                 f'pad={canvas_w}:{canvas_h}:(ow-iw)/2:(oh-ih)/2:black'
             )
-            _run_ffmpeg(['-i', str(input_path), '-vf', vf, '-c:a', 'copy', str(output)], 'black')
+            _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'black')
 
     elif frame_size.fill == 'blur':
         # Crop region first, then blurred background + scaled foreground overlay.
         if target is None:
             vf = f'crop={cw}:{ch}:{cx}:{cy}'
-            _run_ffmpeg(['-i', str(input_path), '-vf', vf, '-c:a', 'copy', str(output)], 'blur-crop')
+            _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'blur-crop')
         else:
             canvas_w = _even(cw)
             canvas_h = _even(canvas_w / target) if target else _even(ch)
             canvas_w = max(2, canvas_w)
             canvas_h = max(2, canvas_h)
+            blur_r = max(1, min(20, min(canvas_w, canvas_h) // 4 - 1))
             vf = (
                 f'[0:v]crop={cw}:{ch}:{cx}:{cy},scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=decrease[fg];'
                 f'[0:v]crop={cw}:{ch}:{cx}:{cy},scale={canvas_w}:{canvas_h}:force_original_aspect_ratio=increase,'
-                f'crop={canvas_w}:{canvas_h},boxblur=20:5[bg];'
+                f'crop={canvas_w}:{canvas_h},boxblur={blur_r}:5[bg];'
                 f'[bg][fg]overlay=(W-w)/2:(H-h)/2'
             )
-            _run_ffmpeg(['-i', str(input_path), '-filter_complex', vf, '-c:a', 'copy', str(output)], 'blur')
+            _run_ffmpeg(['-i', str(input_path), '-filter_complex', vf, *enc_args, str(output)], 'blur')
 
     else:
         # Unknown fill -> just copy.
@@ -228,11 +247,16 @@ def _find_subtitle_file(video_path: Path, lang: str | None) -> Path | None:
     return None
 
 
-def _write_caption_sidecar(video_path: Path, settings: DownloadSettings, final_video_path: Path) -> Path | None:
+def _write_caption_sidecar(
+    video_path: Path,
+    settings: DownloadSettings,
+    final_video_path: Path,
+    subtitle_source: Path | None = None,
+) -> Path | None:
     """Move or convert yt-dlp's subtitle file to a .srt sidecar next to ``final_video_path``."""
     lang = settings.captions.lang or 'und'
     sidecar = final_video_path.with_suffix(f'.{lang}.srt')
-    subtitle = _find_subtitle_file(video_path, settings.captions.lang)
+    subtitle = _find_subtitle_file(subtitle_source or video_path, settings.captions.lang)
     if subtitle is None:
         return None
     if subtitle.suffix.lower() == '.srt':
@@ -243,24 +267,117 @@ def _write_caption_sidecar(video_path: Path, settings: DownloadSettings, final_v
     return sidecar
 
 
-def _embed_captions(video_path: Path, settings: DownloadSettings, output_dir: Path) -> Path:
-    """Embed captions into the video container and return the processed path."""
-    subtitle = _find_subtitle_file(video_path, settings.captions.lang)
+def _subtitle_codec(target_ext: str) -> str:
+    """Return the ffmpeg subtitle codec compatible with ``target_ext``."""
+    ext = target_ext.lower().lstrip('.')
+    if ext == 'mp4':
+        return 'mov_text'
+    if ext == 'webm':
+        return 'webvtt'
+    return 'srt'
 
-    output = output_dir / f'_captioned_{video_path.name}'
+
+def _embed_captions(
+    video_path: Path,
+    settings: DownloadSettings,
+    output_dir: Path,
+    subtitle_source: Path | None = None,
+) -> Path:
+    """Embed captions into the video container and return the processed path."""
+    subtitle = _find_subtitle_file(subtitle_source or video_path, settings.captions.lang)
+    target_ext = (settings.format or video_path.suffix.lstrip('.') or 'mp4').lower()
+    in_ext = video_path.suffix.lower().lstrip('.')
+
+    output = output_dir / f'_captioned_{video_path.stem}.{target_ext}'
     if subtitle is None:
-        # No subtitle file to embed; just copy.
         shutil.copy2(video_path, output)
         return output
 
-    codec = 'mov_text' if video_path.suffix.lower() == '.mp4' else 'srt'
+    codec = _subtitle_codec(target_ext)
+    if in_ext == target_ext or target_ext == 'mkv':
+        va_args = ['-c:v', 'copy', '-c:a', 'copy']
+    else:
+        va_args = _encode_args(video_path, target_ext)
+
     _run_ffmpeg(
-        ['-i', str(video_path), '-i', str(subtitle), '-c', 'copy', '-c:s', codec,
-         '-map', '0:v', '-map', '0:a', '-map', '1', str(output)],
+        [
+            '-i', str(video_path), '-i', str(subtitle),
+            *va_args, '-c:s', codec,
+            '-map', '0:v?', '-map', '0:a?', '-map', '1:0',
+            str(output),
+        ],
         'embed-captions',
     )
     subtitle.unlink(missing_ok=True)
     return output
+
+
+def _export_gif(source: Path, target: Path) -> Path:
+    """Convert ``source`` video to an animated GIF at ``target``."""
+    _run_ffmpeg(
+        ['-i', str(source), '-vf', 'fps=15,scale=480:-1:flags=lanczos', '-loop', '0', str(target)],
+        'gif',
+    )
+    return target
+
+
+def _split_clips(
+    input_paths: list[Path],
+    segments: list[TrimSegment] | None,
+    output_dir: Path,
+    ext: str,
+) -> list[Path]:
+    """Return one intermediate file per trimmed segment, handling overlapping ranges."""
+    if not segments or len(segments) <= 1:
+        return [input_paths[0] if len(input_paths) == 1 else _concat_segments(input_paths, output_dir)]
+    if len(input_paths) == len(segments):
+        return list(input_paths)
+
+    source = input_paths[0] if len(input_paths) == 1 else _concat_segments(input_paths, output_dir)
+    ordered = sorted(segments, key=lambda s: s.startSec)
+    merged = _merge_trim_segments(ordered)
+
+    # Map each merged interval to its start offset inside the concatenated `source`.
+    merged_offsets: list[tuple[TrimSegment, float]] = []
+    cursor = 0.0
+    for m in merged:
+        merged_offsets.append((m, cursor))
+        cursor += max(0.0, m.endSec - m.startSec)
+
+    clips: list[Path] = []
+    for idx, seg in enumerate(ordered, start=1):
+        clip_offset = 0.0
+        for m, m_out_start in merged_offsets:
+            if m.startSec - 1e-6 <= seg.startSec <= m.endSec + 1e-6:
+                clip_offset = max(0.0, m_out_start + (seg.startSec - m.startSec))
+                break
+        dur = max(0.1, seg.endSec - seg.startSec)
+        clip_path = output_dir / f'_clip_{idx}.{ext}'
+        _run_ffmpeg(
+            [
+                '-ss', str(clip_offset),
+                '-t', str(dur),
+                '-i', str(source),
+                *_encode_args(source, ext),
+                '-avoid_negative_ts', 'make_zero',
+                str(clip_path),
+            ],
+            f'split-clip-{idx}',
+        )
+        clips.append(clip_path)
+    return clips
+
+
+def _prepare_video(
+    src: Path,
+    output_dir: Path,
+    settings: DownloadSettings,
+    extras: SingleExtras | None,
+) -> Path:
+    """Apply frameSize crop/blur/black if enabled for video modes."""
+    if settings.mode != 'audio-only' and extras and extras.frameSize:
+        return _apply_frame_size(src, extras.frameSize, output_dir, target_ext=settings.format)
+    return src
 
 
 def process_media(
@@ -277,30 +394,74 @@ def process_media(
     - For 'blur'/'black', crop first then pad/boxblur to target aspect
     - Output `.srt` sidecar if ``captions.separateFile`` else embed into mp4/mkv/webm
     - Sanitize filename and auto-rename collisions: `Name (1).ext`
+    - Respect ``extras.trimModes`` (``joined``, ``clips``, ``gif``)
     """
     output_dir.mkdir(parents=True, exist_ok=True)
+    modes = (extras.trimModes if extras and extras.trimModes else None) or ['joined']
 
-    # 1. Determine the final output filename (sanitized + collision-free).
     filename = _build_filename(base_name, extras, settings)
-    final_path = _collision_free_path(output_dir, filename)
+    stem = Path(filename).stem
+    outputs: list[Path] = []
 
-    # 2. Concat multiple downloaded segments (multi-trim) into one file.
-    working: Path = input_paths[0] if len(input_paths) == 1 else _concat_segments(input_paths, output_dir)
+    def _finalize_single(
+        src: Path,
+        target_name: str,
+        *,
+        allow_captions: bool = True,
+        preserve_src: bool = False,
+    ) -> Path:
+        out_path = _collision_free_path(output_dir, target_name)
+        w = _prepare_video(src, output_dir, settings, extras)
+        if allow_captions and settings.captions.enabled:
+            if settings.captions.separateFile:
+                _write_caption_sidecar(w, settings, out_path, subtitle_source=src)
+            else:
+                w = _embed_captions(w, settings, output_dir, subtitle_source=src)
+        if w != out_path:
+            if preserve_src and w == src:
+                shutil.copy2(str(w), str(out_path))
+            else:
+                shutil.move(str(w), str(out_path))
+        return out_path
 
-    # 3. Frame size post-processing (video modes only; audio-only ignores frameSize).
-    if settings.mode != 'audio-only' and extras and extras.frameSize:
-        working = _apply_frame_size(working, extras.frameSize, output_dir)
+    joined_out: Path | None = None
+    if 'joined' in modes:
+        joined_src = input_paths[0] if len(input_paths) == 1 else _concat_segments(input_paths, output_dir)
+        joined_out = _finalize_single(
+            joined_src,
+            filename,
+            preserve_src=('clips' in modes or 'gif' in modes),
+        )
+        outputs.append(joined_out)
 
-    # 4. Captions.
-    if settings.captions.enabled:
-        if settings.captions.separateFile:
-            _write_caption_sidecar(working, settings, final_path)
-        else:
-            working = _embed_captions(working, settings, output_dir)
+    if 'clips' in modes or ('gif' in modes and 'joined' not in modes):
+        clip_sources = _split_clips(
+            input_paths,
+            extras.trim if extras else None,
+            output_dir,
+            settings.format,
+        )
+        for idx, clip_src in enumerate(clip_sources, start=1):
+            clip_target = (
+                f'{stem} (clip {idx}).{settings.format}'
+                if len(clip_sources) > 1 or 'joined' in modes
+                else filename
+            )
+            if 'clips' in modes:
+                saved_clip = _finalize_single(clip_src, clip_target, allow_captions=('joined' not in modes))
+                outputs.append(saved_clip)
+                if 'gif' in modes and settings.mode != 'audio-only':
+                    gif_path = _collision_free_path(output_dir, f'{saved_clip.stem}.gif')
+                    outputs.append(_export_gif(saved_clip, gif_path))
+            elif 'gif' in modes and settings.mode != 'audio-only':
+                prepared = _prepare_video(clip_src, output_dir, settings, extras)
+                gif_name = f'{stem} (clip {idx}).gif' if len(clip_sources) > 1 else f'{stem}.gif'
+                gif_path = _collision_free_path(output_dir, gif_name)
+                outputs.append(_export_gif(prepared, gif_path))
+                if prepared != clip_src:
+                    prepared.unlink(missing_ok=True)
+    elif 'gif' in modes and joined_out is not None and settings.mode != 'audio-only':
+        gif_path = _collision_free_path(output_dir, f'{joined_out.stem}.gif')
+        outputs.append(_export_gif(joined_out, gif_path))
 
-    # 5. Move the final processed file into place.
-    if working != final_path:
-        shutil.move(str(working), str(final_path))
-        working = final_path
-
-    return final_path
+    return outputs[0]

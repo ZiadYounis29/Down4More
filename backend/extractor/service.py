@@ -24,7 +24,7 @@ from ..schemas import (
 )
 from .ydl_options import build_ydl_opts
 
-DEFAULT_QUALITIES = ['2160p', '1440p', '1080p', '720p', '480p', '360p']
+DEFAULT_QUALITIES = ['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p']
 VIDEO_FORMATS = ['mp4', 'mkv', 'webm']
 AUDIO_FORMATS = ['mp3', 'm4a', 'opus', 'wav']
 STANDARD_BITRATES = [96, 128, 160, 192, 256, 320]
@@ -189,12 +189,22 @@ def parse_video_info(info: dict[str, Any]) -> tuple[MediaItem, DownloadOptionsCa
             continue
         h = int(height)
         prev = by_height.get(h)
-        # Prefer mp4/avc1 or higher tbr for representative stream sizing.
-        score = (1 if fmt.get('ext') == 'mp4' else 0, float(fmt.get('tbr') or 0))
+        # Prefer streams with an actual filesize/filesize_approx over manifest-only
+        # streams (e.g. HLS) whose tbr is often inflated, then mp4 and higher tbr.
+        has_exact_size = bool(fmt.get('filesize') or fmt.get('filesize_approx'))
+        score = (
+            1 if has_exact_size else 0,
+            1 if fmt.get('ext') == 'mp4' else 0,
+            float(fmt.get('tbr') or 0),
+        )
         prev_score = (
-            (1 if prev.get('ext') == 'mp4' else 0, float(prev.get('tbr') or 0))
+            (
+                1 if (prev.get('filesize') or prev.get('filesize_approx')) else 0,
+                1 if prev.get('ext') == 'mp4' else 0,
+                float(prev.get('tbr') or 0),
+            )
             if prev is not None
-            else (-1, -1.0)
+            else (-1, -1, -1.0)
         )
         if score > prev_score:
             by_height[h] = fmt
@@ -218,7 +228,10 @@ def parse_video_info(info: dict[str, Any]) -> tuple[MediaItem, DownloadOptionsCa
         if audio_streams:
             best_audio = min(
                 audio_streams,
-                key=lambda f: abs(float(f.get('abr') or f.get('tbr') or bitrate) - bitrate),
+                key=lambda f: (
+                    0 if (f.get('filesize') or f.get('filesize_approx')) else 1,
+                    abs(float(f.get('abr') or f.get('tbr') or bitrate) - bitrate),
+                ),
             )
         if best_audio is not None:
             est = _estimate_size(best_audio, duration_sec, fallback_kbps=bitrate)
@@ -293,6 +306,7 @@ class YtDlpExtractorService:
 
         self._lock = threading.RLock()
         self._cache: dict[str, tuple[float, MediaItem, DownloadOptionsCatalog]] = {}
+        self._preview_cache: dict[str, tuple[float, str, dict[str, str]]] = {}
 
         # Background enrichment pool state.
         self._pending: deque[tuple[str, str]] = deque()
@@ -321,6 +335,46 @@ class YtDlpExtractorService:
                 item.model_copy(deep=True),
                 catalog.model_copy(deep=True),
             )
+
+    def resolve_preview_stream(self, url: str, *, refresh: bool = False) -> tuple[str, dict[str, str]]:
+        """Return ``(stream_url, http_headers)`` for the lowest-bandwidth muxed preview."""
+        with self._lock:
+            if refresh:
+                self._preview_cache.pop(url, None)
+            else:
+                cached = self._preview_cache.get(url)
+                if cached is not None and time.monotonic() <= cached[0]:
+                    return cached[1], dict(cached[2])
+
+        info = self._extract_raw(url, extract_flat=False)
+        if _is_live_stream(info):
+            raise _LiveStreamError('Live streams are not supported')
+
+        formats = [f for f in (info.get('formats') or []) if isinstance(f, dict) and f.get('url')]
+        muxed = [
+            f for f in formats
+            if f.get('vcodec') not in (None, 'none') and f.get('acodec') not in (None, 'none')
+        ]
+        candidates = muxed or [f for f in formats if f.get('vcodec') not in (None, 'none')]
+        if not candidates:
+            raise yt_dlp.utils.DownloadError('No playable preview stream found')
+
+        best = min(
+            candidates,
+            key=lambda f: (
+                0 if f.get('ext') == 'mp4' else 1,
+                int(f.get('height') or 9999),
+                float(f.get('tbr') or 99999.0),
+            ),
+        )
+        stream_url = str(best['url'])
+        headers = {
+            str(k): str(v)
+            for k, v in (best.get('http_headers') or info.get('http_headers') or {}).items()
+        }
+        with self._lock:
+            self._preview_cache[url] = (time.monotonic() + self._cache_ttl_sec, stream_url, headers)
+        return stream_url, dict(headers)
 
     # ----------------------------------------------------------------- yt-dlp
 

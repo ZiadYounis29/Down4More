@@ -9,7 +9,7 @@ import {
 import { MediaItem } from '@core/models';
 import { formatDuration, formatSize } from '@core/utils';
 import { CheckboxComponent } from '@shared/ui/checkbox';
-import { TagComponent } from '@shared/ui/tag';
+import { TagComponent, TagVariant } from '@shared/ui/tag';
 import { ThumbBoxComponent } from '@shared/ui/thumb-box';
 
 @Component({
@@ -41,6 +41,9 @@ export class MediaThumbnailComponent {
    */
   readonly appliedTag = input<string | null>(null);
 
+  /** Optional explicit tag variant override ('default' | 'applied' | 'custom'). */
+  readonly tagVariantOverride = input<TagVariant | null>(null);
+
   /** Show a skeleton while info is loading. */
   readonly loading = input(false);
 
@@ -66,9 +69,11 @@ export class MediaThumbnailComponent {
   });
 
   protected readonly tagText = computed(() => this.appliedTag() ?? 'Default');
-  protected readonly tagVariant = computed(() =>
-    this.appliedTag() != null ? ('applied' as const) : ('default' as const),
-  );
+  protected readonly tagVariant = computed(() => {
+    const override = this.tagVariantOverride();
+    if (override) return override;
+    return this.appliedTag() != null ? ('applied' as const) : ('default' as const);
+  });
 
   /** Meta line for compact row: "40 MB · 12:48" (option-select) or "12:48" (pre-select). */
   protected readonly compactMeta = computed(() => {

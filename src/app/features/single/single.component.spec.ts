@@ -57,15 +57,15 @@ describe('SingleComponent', () => {
     expect(fixture.nativeElement.querySelector('d4m-page-container')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('d4m-download-options')).toBeTruthy();
 
-    const fsBtn = fixture.nativeElement.querySelector('.a-framesize [role="switch"]') as HTMLButtonElement;
-    fsBtn.click();
-    fixture.detectChanges();
-    expect(grid.classList.contains('fs-on')).toBe(true);
-
     const trimBtn = fixture.nativeElement.querySelector('.a-trim [role="switch"]') as HTMLButtonElement;
     trimBtn.click();
     fixture.detectChanges();
     expect(grid.classList.contains('trim-on')).toBe(true);
+
+    const fsBtn = fixture.nativeElement.querySelector('.a-trim .ctrl-btn--fs') as HTMLButtonElement;
+    fsBtn.click();
+    fixture.detectChanges();
+    expect(grid.classList.contains('fs-on')).toBe(true);
   });
 
   it('updates live estimated size and sends request of 1 on download', () => {
@@ -107,7 +107,11 @@ describe('SingleComponent', () => {
     const fixture = TestBed.createComponent(SingleComponent);
     fixture.detectChanges();
 
-    const fsBtn = fixture.nativeElement.querySelector('.a-framesize [role="switch"]') as HTMLButtonElement;
+    const trimBtn = fixture.nativeElement.querySelector('.a-trim [role="switch"]') as HTMLButtonElement;
+    trimBtn.click();
+    fixture.detectChanges();
+
+    const fsBtn = fixture.nativeElement.querySelector('.a-trim .ctrl-btn--fs') as HTMLButtonElement;
     fsBtn.click();
     fixture.detectChanges();
 
@@ -115,10 +119,95 @@ describe('SingleComponent', () => {
     pills.find((b) => b.textContent?.toLowerCase().includes('audio only'))?.click();
     fixture.detectChanges();
 
-    expect(fsBtn.disabled).toBe(true);
+    const fsBtnAfter = fixture.nativeElement.querySelector('.a-trim .ctrl-btn--fs') as HTMLButtonElement;
+    expect(fsBtnAfter.disabled).toBe(true);
 
     const dlBtn = fixture.nativeElement.querySelector('.a-download button') as HTMLButtonElement;
     dlBtn.click();
     expect(downloadSpy.start.mock.calls[0][0][0].extras.frameSize).toBeNull();
+  });
+
+  it('sends null trim/trimModes/frameSize when Trim & Frame Size is closed even if Frame Size was toggled on', () => {
+    const fixture = TestBed.createComponent(SingleComponent);
+    fixture.detectChanges();
+
+    const trimBtn = fixture.nativeElement.querySelector('.a-trim [role="switch"]') as HTMLButtonElement;
+    trimBtn.click();
+    fixture.detectChanges();
+
+    const fsBtn = fixture.nativeElement.querySelector('.a-trim .ctrl-btn--fs') as HTMLButtonElement;
+    fsBtn.click();
+    fixture.detectChanges();
+
+    // Close Trim & Frame Size again; frameSize should not be sent when panel is off.
+    trimBtn.click();
+    fixture.detectChanges();
+
+    const dlBtn = fixture.nativeElement.querySelector('.a-download button') as HTMLButtonElement;
+    dlBtn.click();
+    const extras = downloadSpy.start.mock.calls[0][0][0].extras;
+    expect(extras.trim).toBeNull();
+    expect(extras.trimModes).toBeNull();
+    expect(extras.frameSize).toBeNull();
+  });
+
+  it('sends trim segments, multiple trimModes, and frameSize when enabled', () => {
+    const fixture = TestBed.createComponent(SingleComponent);
+    fixture.detectChanges();
+
+    const trimBtn = fixture.nativeElement.querySelector('.a-trim [role="switch"]') as HTMLButtonElement;
+    trimBtn.click();
+    fixture.detectChanges();
+
+    const addSegBtn = fixture.nativeElement.querySelector('.a-trim .add') as HTMLButtonElement;
+    addSegBtn.click();
+    fixture.detectChanges();
+
+    const modeBtns = Array.from(
+      fixture.nativeElement.querySelectorAll('.a-trim .trim-outputs__pill'),
+    ) as HTMLButtonElement[];
+    modeBtns.find((b) => b.textContent?.includes('Separate clips'))?.click();
+    modeBtns.find((b) => b.textContent?.includes('Animated GIF'))?.click();
+    fixture.detectChanges();
+
+    const fsBtn = fixture.nativeElement.querySelector('.a-trim .ctrl-btn--fs') as HTMLButtonElement;
+    fsBtn.click();
+    fixture.detectChanges();
+
+    const dlBtn = fixture.nativeElement.querySelector('.a-download button') as HTMLButtonElement;
+    dlBtn.click();
+    const extras = downloadSpy.start.mock.calls[0][0][0].extras;
+    expect(extras.trim?.length).toBe(1);
+    expect(extras.trimModes).toEqual(['joined', 'clips', 'gif']);
+    expect(extras.frameSize).not.toBeNull();
+  });
+
+  it('still sends custom frameSize after switching back from Frame Size view to timeline', () => {
+    const fixture = TestBed.createComponent(SingleComponent);
+    fixture.detectChanges();
+
+    const trimBtn = fixture.nativeElement.querySelector('.a-trim [role="switch"]') as HTMLButtonElement;
+    trimBtn.click();
+    fixture.detectChanges();
+
+    const fsBtn = fixture.nativeElement.querySelector('.a-trim .ctrl-btn--fs') as HTMLButtonElement;
+    fsBtn.click();
+    fixture.detectChanges();
+
+    // Change fill to blur so frameSize is non-default, then switch back to timeline view.
+    const blurBtn = Array.from(
+      fixture.nativeElement.querySelectorAll('.a-trim .fs-panel__pill'),
+    ).find((el) => (el as HTMLElement).textContent?.trim() === 'Blur') as HTMLButtonElement;
+    blurBtn.click();
+    fixture.detectChanges();
+
+    fsBtn.click();
+    fixture.detectChanges();
+
+    const dlBtn = fixture.nativeElement.querySelector('.a-download button') as HTMLButtonElement;
+    dlBtn.click();
+    const extras = downloadSpy.start.mock.calls[0][0][0].extras;
+    expect(extras.frameSize).not.toBeNull();
+    expect(extras.frameSize?.fill).toBe('blur');
   });
 });

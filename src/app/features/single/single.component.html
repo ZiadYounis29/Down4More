@@ -18,20 +18,18 @@
 
     <d4m-download-options layout="contents" [(settings)]="settings" [catalog]="catalog()" />
 
-    <d4m-frame-size
-      class="a-framesize"
-      [(open)]="frameSizeOn"
-      [(value)]="frameSize"
-      [thumbnailUrl]="item().thumbnailUrl"
-      [sourceAspect]="item().aspectRatio ?? 16 / 9"
-      [disabled]="settings().mode === 'audio-only'"
-    />
-
     <d4m-trim-video
       class="a-trim"
       [(open)]="trimOn"
       [durationSec]="item().durationSec"
+      [videoUrl]="item().url"
+      [thumbnailUrl]="item().thumbnailUrl"
       [(segments)]="segments"
+      [(trimModes)]="trimModes"
+      [(frameSizeOn)]="frameSizeOn"
+      [(frameSize)]="frameSize"
+      [sourceAspect]="item().aspectRatio ?? 16 / 9"
+      [frameSizeDisabled]="settings().mode === 'audio-only'"
     />
 
     <d4m-nav-buttons

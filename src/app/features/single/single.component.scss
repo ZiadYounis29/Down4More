@@ -9,33 +9,15 @@
     'info info name name'
     'info info captions captions'
     'quality format mode mode'
-    'framesize bitrate download download'
+    'bitrate . download download'
     'trim . . .';
-
-  &.fs-on {
-    grid-template-areas:
-      'info info name name'
-      'info info captions captions'
-      'quality format mode mode'
-      'framesize framesize bitrate download'
-      'trim . . .';
-  }
 
   &.trim-on {
     grid-template-areas:
       'info info name name'
       'info info captions captions'
       'quality format mode mode'
-      'framesize bitrate download download'
-      'trim trim trim trim';
-  }
-
-  &.fs-on.trim-on {
-    grid-template-areas:
-      'info info name name'
-      'info info captions captions'
-      'quality format mode mode'
-      'framesize framesize bitrate download'
+      'bitrate . download download'
       'trim trim trim trim';
   }
 }
@@ -84,22 +66,9 @@
       'captions captions'
       'mode mode'
       'quality format'
-      'framesize bitrate'
+      'bitrate .'
       'trim .'
       '. download';
-
-    &.fs-on {
-      grid-template-areas:
-        'info info'
-        'name name'
-        'captions captions'
-        'mode mode'
-        'quality format'
-        'bitrate .'
-        'framesize framesize'
-        'trim .'
-        '. download';
-    }
 
     &.trim-on {
       grid-template-areas:
@@ -108,20 +77,7 @@
         'captions captions'
         'mode mode'
         'quality format'
-        'framesize bitrate'
-        'trim trim'
-        '. download';
-    }
-
-    &.fs-on.trim-on {
-      grid-template-areas:
-        'info info'
-        'name name'
-        'captions captions'
-        'mode mode'
-        'quality format'
         'bitrate .'
-        'framesize framesize'
         'trim trim'
         '. download';
     }

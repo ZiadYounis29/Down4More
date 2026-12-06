@@ -1,0 +1,22 @@
+<div class="cp__anchor">
+  <ng-content />
+  @if (open()) {
+    <div
+      class="cp__card"
+      [class.cp__card--bottom]="placement() === 'bottom'"
+      role="alertdialog"
+      aria-modal="false"
+      [attr.aria-label]="message()"
+    >
+      <p class="cp__msg">{{ message() }}</p>
+      <div class="cp__actions">
+        <button type="button" class="btn btn--ghost btn--sm" (click)="onCancel()">
+          {{ cancelLabel() }}
+        </button>
+        <button type="button" class="btn btn--primary btn--sm" (click)="onConfirm()">
+          {{ confirmLabel() }}
+        </button>
+      </div>
+    </div>
+  }
+</div>

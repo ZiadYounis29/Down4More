@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { DownloadAction, DownloadActionEvent, DownloadItem, DownloadStatus } from '@core/models';
 import { DownloadService } from '@core/services/download.service';
@@ -38,6 +38,25 @@ export class DownloadsComponent {
   protected readonly error = signal<string | null>(null);
 
   private readonly all = this.progress.items;
+  private prevDownloading = 0;
+
+  constructor() {
+    effect(() => {
+      const { downloading, done } = this.counts();
+      const active = untracked(() => this.filter());
+      const onDownloadingTab = active === null || active === 'downloading';
+      if (
+        downloading === 0 &&
+        done > 0 &&
+        (active === null || (this.prevDownloading > 0 && onDownloadingTab))
+      ) {
+        this.filter.set('done');
+      } else if (downloading > 0 && this.prevDownloading === 0 && active === 'done') {
+        this.filter.set('downloading');
+      }
+      this.prevDownloading = downloading;
+    });
+  }
 
   protected readonly counts = computed(() => ({
     done: this.all().filter((i) => i.status === 'done').length,
@@ -129,6 +148,11 @@ export class DownloadsComponent {
   private run(action: DownloadAction, ids: string[]): void {
     this.error.set(null);
     this.downloads.control(action, ids).subscribe({
+      next: () => {
+        if (action === 'dismiss' || action === 'remove') {
+          this.progress.markRemoved?.(ids);
+        }
+      },
       error: () => this.error.set("Couldn't do that. Try again."),
     });
   }

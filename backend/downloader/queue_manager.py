@@ -31,7 +31,7 @@ from ..schemas import (
 
 # Fallback catalog used when a DownloadRequest's item carries no per-video catalog.
 DEFAULT_CATALOG = DownloadOptionsCatalog(
-    qualities=['2160p', '1440p', '1080p', '720p', '480p', '360p'],
+    qualities=['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'],
     videoFormats=['mp4', 'mkv', 'webm'],
     audioFormats=['mp3', 'm4a', 'opus', 'wav'],
     bitrates=[96, 128, 160, 192, 256, 320],
@@ -42,6 +42,26 @@ TEMP_ROOT = Path(tempfile.gettempdir()) / 'down4more'
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _estimate_total_bytes(item, settings) -> int | None:
+    """Compute initial totalBytes from per-stream sizes matching ``settings``."""
+    v_sizes = item.videoSizes or {}
+    a_sizes = item.audioSizes or {}
+    if settings.mode == 'audio-only':
+        if settings.bitrate and settings.bitrate in a_sizes:
+            return a_sizes[settings.bitrate]
+        return next(iter(a_sizes.values()), item.sizeBytes)
+    if settings.mode == 'video-only':
+        if settings.quality and settings.quality in v_sizes:
+            return v_sizes[settings.quality]
+        return item.sizeBytes
+    # video+audio
+    if settings.quality and settings.quality in v_sizes:
+        v_bytes = v_sizes[settings.quality]
+        a_bytes = a_sizes.get(settings.bitrate or 192) or next(iter(a_sizes.values()), 0)
+        return v_bytes + a_bytes
+    return item.sizeBytes
 
 
 class DownloadQueueManager:
@@ -63,6 +83,12 @@ class DownloadQueueManager:
         self._pause_events: dict[str, threading.Event] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._threads: dict[str, threading.Thread] = {}
+        self._detected_browser: str | None = None
+
+    def set_detected_browser(self, browser: str | None) -> None:
+        """Store the client browser detected from the request headers for 'auto' cookies."""
+        if browser:
+            self._detected_browser = browser
 
     # ------------------------------------------------------------------ setup
 
@@ -84,13 +110,21 @@ class DownloadQueueManager:
                 catalog = req.item.catalog or DEFAULT_CATALOG
                 resolved = resolve_settings(req.settings, catalog)
 
+                job_id = req.item.id
+                if self._db.get_download_record(job_id) is not None:
+                    suffix = 2
+                    while self._db.get_download_record(f'{req.item.id}_{suffix}') is not None:
+                        suffix += 1
+                    job_id = f'{req.item.id}_{suffix}'
+
                 item_data = req.item.model_dump()
+                item_data['id'] = job_id
                 item = DownloadItem(
                     **item_data,
                     status='queued',
                     progress=0,
                     downloadedBytes=0,
-                    totalBytes=req.item.sizeBytes,
+                    totalBytes=_estimate_total_bytes(req.item, resolved),
                     speedBps=None,
                     etaSec=None,
                     settings=resolved,
@@ -99,7 +133,7 @@ class DownloadQueueManager:
                     startedAt=None,
                     finishedAt=None,
                 )
-                self._db.upsert_download(item, extras=req.extras)
+                self._db.upsert_download(item, extras=req.extras, dismissed=False)
 
                 self._pause_events[item.id] = threading.Event()
                 self._cancel_events[item.id] = threading.Event()
@@ -297,9 +331,21 @@ class DownloadQueueManager:
                 pause_event=self._pause_events[job_id],
                 cancel_event=self._cancel_events[job_id],
                 on_progress=lambda updated: self._on_progress(job_id, updated),
+                detected_browser=self._detected_browser,
             )
 
             # FFmpeg post-processing (trim concat, frameSize, captions).
+            self._on_progress(
+                job_id,
+                item.model_copy(
+                    update={
+                        'status': 'processing',
+                        'progress': 100.0,
+                        'speedBps': None,
+                        'etaSec': None,
+                    }
+                ),
+            )
             output_dir = Path(settings.downloadDir)
             final_path = process_media(
                 input_paths=input_paths,

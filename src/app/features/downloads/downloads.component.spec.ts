@@ -90,4 +90,18 @@ describe('DownloadsComponent', () => {
       "Couldn't do that. Try again.",
     );
   });
+
+  it('auto-switches to Done tab when all active downloads finish', () => {
+    const fixture = TestBed.createComponent(DownloadsComponent);
+    fixture.detectChanges();
+    const comp = fixture.componentInstance as unknown as { filter: () => string | null };
+    expect(comp.filter()).toBeNull();
+
+    items.set([
+      { ...MOCK_DOWNLOADS[0], status: 'done', finishedAt: '2026-12-06T12:00:00Z' },
+    ]);
+    fixture.detectChanges();
+
+    expect(comp.filter()).toBe('done');
+  });
 });
