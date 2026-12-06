@@ -11,7 +11,10 @@ const HEALTH_TIMEOUT_MS = 20000;
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('disable-features', 'AudioServiceSandbox');
+  app.commandLine.appendSwitch(
+    'disable-features',
+    'AudioServiceOutOfProcess,AudioServiceSandbox'
+  );
 }
 
 let mainWindow = null;
