@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Down4More",
+  "version": "1.0.0",
+  "description": "Send any online video to Down4More for download settings.",
+  "icons": {
+    "128": "icons/icon.png"
+  },
+  "permissions": ["activeTab", "storage", "clipboardRead"],
+  "host_permissions": ["http://127.0.0.1:8000/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Download with Down4More",
+    "default_icon": {
+      "128": "icons/icon.png"
+    }
+  }
+}

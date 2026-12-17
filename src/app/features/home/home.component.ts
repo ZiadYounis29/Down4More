@@ -6,7 +6,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, ActivatedRoute } from '@angular/router';
 import { FetchInfoService } from '@core/services/fetch-info.service';
 import { UrlParserService } from '@core/services/url-parser.service';
 import { LogoComponent } from '@shared/components/logo';
@@ -28,6 +28,21 @@ export class HomeComponent {
   private readonly fetchInfo = inject(FetchInfoService);
   private readonly homeState = inject(HomeStateService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+
+  constructor() {
+    const incomingUrls = this.route.snapshot.queryParamMap.get('urls');
+    const incomingUrl = this.route.snapshot.queryParamMap.get('url');
+    if (incomingUrls) {
+      this.autoFetching.set(true);
+      this.draft.set(incomingUrls.split(',').join(' '));
+      this.fetch();
+    } else if (incomingUrl) {
+      this.autoFetching.set(true);
+      this.draft.set(incomingUrl);
+      this.fetch();
+    }
+  }
 
   private readonly urlBar = viewChild(UrlBarComponent);
 
@@ -35,6 +50,7 @@ export class HomeComponent {
   protected readonly draft = this.homeState.draft;
   protected readonly draftError = signal<string | null>(null);
   protected readonly fetching = signal(false);
+  protected readonly autoFetching = signal(false);
   protected readonly fetchError = signal<string | null>(null);
   protected readonly announcement = signal('');
 
@@ -145,6 +161,7 @@ export class HomeComponent {
       next: (result) => {
         this.fetching.set(false);
         if (result.items.length === 0) {
+          this.autoFetching.set(false);
           const failedSet = new Set(result.failed.map((f) => f.url));
           this.links.update((list) =>
             list.map((e) => ({

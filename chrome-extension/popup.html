@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        --bg: #fdf0f0;
+        --surface: #ffffff;
+        --text: #3b1620;
+        --text-muted: #7a4a55;
+        --primary: #7a1f3d;
+        --action-bg: #d51423;
+        --action-fg: #ffffff;
+        --success: #7a1f3d;
+        --danger: #a50d1a;
+        --border: #f0d3d6;
+        --selected: rgba(122, 31, 61, 0.07);
+        --logo-b: #7a1f3d;
+        --logo-bs: #491325;
+        --logo-r: #d51423;
+        --logo-rs: #8a0d17;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111418;
+          --surface: #1a1f26;
+          --text: #e6eaf0;
+          --text-muted: #9aa5b4;
+          --primary: #5ec8ff;
+          --action-bg: #ff5c6c;
+          --action-fg: #1e0508;
+          --success: #5ec8ff;
+          --danger: #ff8c97;
+          --border: #43484e;
+          --selected: rgba(94, 200, 255, 0.09);
+          --logo-b: #5ec8ff;
+          --logo-bs: #387899;
+          --logo-r: #ff5c6c;
+          --logo-rs: #a63c46;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 16px;
+        font-family: Manrope, system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .brand h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: var(--selected);
+        color: var(--danger);
+      }
+      .badge.active {
+        color: var(--success);
+      }
+      .badge.checking {
+        color: var(--text-muted);
+      }
+      .card {
+        padding: 11px 12px;
+        margin-bottom: 10px;
+        border-radius: 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+      .page-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .page-host {
+        margin-top: 3px;
+        font-size: 11px;
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .status-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 0 12px;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--text-muted);
+      }
+      .status-row.ready {
+        color: var(--success);
+        font-weight: 700;
+      }
+      .status-row.error {
+        color: var(--text-muted);
+        font-weight: 500;
+      }
+      .spinner {
+        width: 14px;
+        height: 14px;
+        border: 2px solid var(--border);
+        border-top-color: var(--primary);
+        border-radius: 50%;
+        flex-shrink: 0;
+        animation: d4m-spin 0.7s linear infinite;
+      }
+      @keyframes d4m-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+      }
+      .primary-btn {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 11px 14px;
+        border: none;
+        border-radius: 12px;
+        background: var(--action-bg);
+        color: var(--action-fg);
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: transform 120ms ease, filter 120ms ease, opacity 120ms ease;
+      }
+      .primary-btn:hover:not(:disabled) {
+        filter: brightness(1.06);
+        transform: translateY(-1px);
+      }
+      .primary-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .batch-add-btn {
+        padding: 11px 12px;
+        border: 2px solid var(--primary);
+        border-radius: 12px;
+        background: transparent;
+        color: var(--primary);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .batch-add-btn:hover:not(:disabled) {
+        background: var(--selected);
+      }
+      .batch-add-btn:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+      .secondary-btn {
+        width: 100%;
+        margin-top: 8px;
+        padding: 9px 12px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .secondary-btn:hover {
+        background: var(--selected);
+      }
+      .section {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+      }
+      .section-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--text-muted);
+        margin-bottom: 6px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .clip-card {
+        padding: 10px 11px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--primary);
+      }
+      .clip-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .clip-title {
+        flex: 1;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .batch-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 10px;
+        max-height: 130px;
+        overflow-y: auto;
+      }
+      .batch-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 9px;
+        border-radius: 9px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+      .batch-item-title {
+        flex: 1;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .remove-btn {
+        background: none;
+        border: none;
+        padding: 2px 4px;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1;
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      .remove-btn:hover {
+        color: var(--danger);
+        background: var(--selected);
+      }
+      .mini-btn {
+        padding: 5px 9px;
+        border: 1px solid var(--primary);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--primary);
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .mini-btn:hover {
+        background: var(--selected);
+      }
+      .mini-btn.ghost {
+        border-color: transparent;
+        color: var(--text-muted);
+      }
+      .mini-btn.ghost:hover {
+        color: var(--text);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div class="brand">
+        <svg viewBox="800 180 1045 1075" width="22" height="22" aria-hidden="true">
+          <polygon fill="#5EC8FF" points="1316,193 1537,193 1350,411 1127,669 872,669" />
+          <polygon fill="#FF5C6C" points="1537,193 1537,1040 1647,1040 1445,1243 1242,1040 1351,1040 1351,411" />
+          <polygon fill="#FF5C6C" points="872,669 1774,669 1667,855 962,855" />
+          <polygon fill="#a63c46" points="1351,411 1537,193 1351,472" />
+          <polygon fill="#387899" points="872,669 1167,620 1127,669" />
+          <polygon fill="#a63c46" points="1351,855 1537,855 1537,886 1351,886" />
+        </svg>
+        <h1>Down4More</h1>
+      </div>
+      <span id="status-badge" class="badge">Checking…</span>
+    </div>
+
+    <div class="card">
+      <div id="page-title" class="page-title">Current page</div>
+      <div id="page-host" class="page-host">Loading…</div>
+    </div>
+
+    <div id="status-row" class="status-row">
+      <span id="spinner" class="spinner"></span>
+      <span id="status-text">Fetching video info…</span>
+    </div>
+
+    <div class="actions">
+      <button id="send-btn" class="primary-btn" type="button" disabled>
+        Download
+      </button>
+      <button id="add-batch-btn" class="batch-add-btn" type="button" disabled>
+        + Batch
+      </button>
+    </div>
+
+    <button id="open-app-btn" class="secondary-btn" type="button" hidden>
+      Open Down4More
+    </button>
+
+    <div id="clip-section" class="section" hidden>
+      <div class="section-label"><span>Clipboard link</span></div>
+      <div class="clip-card">
+        <div class="clip-row">
+          <span id="clip-title" class="clip-title"></span>
+          <button id="clip-dl-btn" class="mini-btn" type="button">Download</button>
+          <button id="clip-batch-btn" class="mini-btn" type="button">+ Batch</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="batch-section" class="section" hidden>
+      <div class="section-label">
+        <span id="batch-count">Batch (0)</span>
+        <button id="batch-clear-btn" class="mini-btn ghost" type="button">Clear all</button>
+      </div>
+      <div id="batch-list" class="batch-list"></div>
+      <button id="batch-dl-btn" class="primary-btn" type="button">
+        Download Batch
+      </button>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

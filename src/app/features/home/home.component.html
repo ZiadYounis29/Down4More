@@ -1,7 +1,10 @@
 <h1 class="home__title"><d4m-logo variant="wordmark" /></h1>
-<p class="home__sub">Paste your links and download them all in one go.</p>
+@if (autoFetching()) {
+  <p class="home__sub" role="status" aria-live="polite">Loading video info…</p>
+} @else {
+  <p class="home__sub">Paste your links and download them all in one go.</p>
 
-<d4m-page-container size="md" [attr.aria-busy]="fetching() ? 'true' : null">
+  <d4m-page-container size="md" [attr.aria-busy]="fetching() ? 'true' : null">
   <d4m-url-bar
     [(value)]="draft"
     [error]="draftError()"
@@ -24,5 +27,6 @@
     />
   }
 </d4m-page-container>
+}
 
 <div class="visually-hidden" aria-live="polite">{{ announcement() }}</div>
