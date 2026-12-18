@@ -153,3 +153,27 @@ def test_static_spa_serving_and_api_isolation(tmp_path, monkeypatch) -> None:
         assert client.get('/asset.js').text == 'console.log("ok");'
         assert client.get('/api/missing-endpoint').status_code == 404
         assert client.get('/api/health').json() == {'status': 'ok'}
+
+
+def test_desktop_handoff_and_extension_cors(monkeypatch) -> None:
+    monkeypatch.setenv('DOWN4MORE_SHELL', 'electron')
+    app = create_app(db=Database(':memory:'), extractor=StubExtractor(), queue_manager=StubQueueManager())
+    with TestClient(app) as client:
+        status_res = client.get('/api/desktop/status')
+        assert status_res.status_code == 200
+        assert status_res.json() == {'shell': 'electron', 'electronConnected': False}
+
+        open_res = client.post('/api/desktop/open', json={'urls': ['https://youtube.com/watch?v=1']})
+        assert open_res.status_code == 200
+        assert open_res.json() == {'delivered': 0}
+
+        cors_res = client.options(
+            '/api/fetch',
+            headers={
+                'Origin': 'chrome-extension://abcdefghijklmnop',
+                'Access-Control-Request-Method': 'POST',
+                'Access-Control-Request-Headers': 'content-type',
+            },
+        )
+        assert cors_res.status_code == 200
+        assert cors_res.headers.get('access-control-allow-origin') == 'chrome-extension://abcdefghijklmnop'

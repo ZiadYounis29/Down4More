@@ -1,4 +1,4 @@
-const APP_URL = 'http://localhost:4200';
+const DEV_APP_URL = 'http://localhost:4200';
 const BACKEND_URL = 'http://127.0.0.1:8000';
 const BATCH_KEY = 'd4mBatchItems';
 
@@ -28,15 +28,6 @@ let activeTitle = '';
 let clipUrl = '';
 let clipTitle = '';
 let batchItems = [];
-
-function formatDuration(sec) {
-  if (!sec || sec <= 0) return '';
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = Math.floor(sec % 60);
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 function updateBatchButtons() {
   if (activeUrl && batchItems.some((i) => i.url === activeUrl)) {
@@ -146,41 +137,25 @@ function setStatus(state, message) {
   }
 }
 
-async function fetchVideoInfo(url) {
-  if (!url || !/^https?:\/\//i.test(url)) return { ok: false, reason: 'Open a web page with a video to download.' };
-  if (/youtube\.com\/live/i.test(url)) return { ok: false, reason: 'Live streams cannot be downloaded.' };
-
-  const res = await fetch(`${BACKEND_URL}/api/fetch`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ urls: [url] }),
-  });
-  if (!res.ok) return { ok: false, reason: "Couldn't verify this video. Make sure the backend is running." };
-
-  const data = await res.json();
-  const item = data?.items?.[0];
-  if (!item) return { ok: false, reason: "Can't find a downloadable video on this page." };
-  if (item.durationSec == null) return { ok: false, reason: 'Live streams or unknown-duration videos cannot be downloaded.' };
-
-  return { ok: true, item };
-}
-
 async function checkDownloadable(url) {
-  setStatus('checking');
+  if (!url || !/^https?:\/\//i.test(url)) {
+    setStatus('unavailable', 'Open a web page with a video to download.');
+    return;
+  }
+  if (/youtube\.com\/live/i.test(url)) {
+    setStatus('unavailable', 'Live streams cannot be downloaded.');
+    return;
+  }
+
+  setStatus('ready', 'Ready — click Download to fetch in Down4More.');
   try {
-    const result = await fetchVideoInfo(url);
-    if (!result.ok) {
-      setStatus('unavailable', result.reason);
-      return;
+    const res = await fetch(`${BACKEND_URL}/api/desktop/status`);
+    if (res.ok) {
+      const data = await res.json();
+      statusBadgeEl.textContent = data?.electronConnected ? 'App Running' : 'Ready';
     }
-    if (result.item.title) {
-      activeTitle = result.item.title;
-      pageTitleEl.textContent = activeTitle;
-    }
-    const dur = formatDuration(result.item.durationSec);
-    setStatus('ready', dur ? `✓ Ready to download (${dur})` : '✓ Ready — you can download this video.');
   } catch {
-    setStatus('unavailable', 'Down4More backend is not reachable on 127.0.0.1:8000.');
+    statusBadgeEl.textContent = 'App Closed';
   }
 }
 
@@ -208,17 +183,12 @@ async function checkClipboard(currentTabUrl) {
     }
   }
   if (!/^https?:\/\//i.test(text) || text === currentTabUrl) return;
-  try {
-    const result = await fetchVideoInfo(text);
-    if (!result.ok) return;
-    clipUrl = text;
-    clipTitle = result.item.title || text;
-    clipTitleEl.textContent = clipTitle;
-    clipSection.hidden = false;
-    updateBatchButtons();
-  } catch {
-    // Ignore backend errors for clipboard check
-  }
+  if (/youtube\.com\/live/i.test(text)) return;
+  clipUrl = text;
+  clipTitle = text;
+  clipTitleEl.textContent = clipTitle;
+  clipSection.hidden = false;
+  updateBatchButtons();
 }
 
 loadBatch();
@@ -244,11 +214,57 @@ chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
   checkClipboard(tab.url);
 });
 
+async function isDevServerReachable() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 500);
+    const res = await fetch(DEV_APP_URL, { method: 'HEAD', signal: controller.signal });
+    clearTimeout(timer);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildQuery(urls) {
+  if (!Array.isArray(urls) || urls.length === 0) return '';
+  if (urls.length === 1) return `?url=${encodeURIComponent(urls[0])}`;
+  return `?urls=${urls.map((u) => encodeURIComponent(u)).join(',')}`;
+}
+
+async function openInDown4More(urls = []) {
+  const query = buildQuery(urls);
+  try {
+    const statusRes = await fetch(`${BACKEND_URL}/api/desktop/status`);
+    if (statusRes.ok) {
+      const status = await statusRes.json();
+      if (status?.electronConnected) {
+        const openRes = await fetch(`${BACKEND_URL}/api/desktop/open`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls }),
+        });
+        if (openRes.ok) {
+          setStatus('ready', '✓ Sent to Down4More.');
+          setTimeout(() => window.close(), 350);
+          return;
+        }
+      }
+      const base = (await isDevServerReachable()) ? DEV_APP_URL : BACKEND_URL;
+      chrome.tabs.create({ url: `${base}/${query}` });
+      return;
+    }
+  } catch {
+    // Backend is not reachable; fall back to protocol deep-link
+  }
+  chrome.tabs.create({ url: `down4more://open${query}` });
+}
+
 sendBtn.addEventListener('click', () => {
   if (!activeUrl || sendBtn.disabled) return;
   sendBtn.disabled = true;
   sendBtn.textContent = 'Opening Down4More…';
-  chrome.tabs.create({ url: `${APP_URL}/?url=${encodeURIComponent(activeUrl)}` });
+  void openInDown4More([activeUrl]);
 });
 
 addBatchBtn.addEventListener('click', () => {
@@ -257,7 +273,7 @@ addBatchBtn.addEventListener('click', () => {
 
 clipDlBtn.addEventListener('click', () => {
   if (!clipUrl) return;
-  chrome.tabs.create({ url: `${APP_URL}/?url=${encodeURIComponent(clipUrl)}` });
+  void openInDown4More([clipUrl]);
 });
 
 clipBatchBtn.addEventListener('click', () => {
@@ -271,12 +287,12 @@ batchClearBtn.addEventListener('click', () => {
 
 batchDlBtn.addEventListener('click', () => {
   if (batchItems.length === 0) return;
-  const joined = batchItems.map((i) => encodeURIComponent(i.url)).join(',');
+  const urls = batchItems.map((i) => i.url);
   batchItems = [];
   chrome.storage.local.set({ [BATCH_KEY]: [] }, renderBatch);
-  chrome.tabs.create({ url: `${APP_URL}/?urls=${joined}` });
+  void openInDown4More(urls);
 });
 
 openAppBtn.addEventListener('click', () => {
-  chrome.tabs.create({ url: APP_URL });
+  void openInDown4More([]);
 });

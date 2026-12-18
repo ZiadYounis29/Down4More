@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from .api import (
     DownloadStreamHub,
@@ -19,6 +22,7 @@ from .api import (
     settings_router,
 )
 from .core import DEFAULT_DB_PATH, Database
+from .core.sse import format_sse, sse_response
 from .downloader import DownloadQueueManager
 from .extractor import YtDlpExtractorService
 from .schemas import ExtractorService, QueueManagerService
@@ -29,6 +33,11 @@ CORS_ORIGINS = [
     'capacitor://localhost',   # Capacitor iOS/Android
     'http://localhost',        # Capacitor Android WebView
 ]
+CORS_ORIGIN_REGEX = r'^(chrome|moz|edge)-extension://.*$'
+
+
+class DesktopOpenBody(BaseModel):
+    urls: list[str] = Field(default_factory=list)
 
 
 def create_app(
@@ -67,10 +76,12 @@ def create_app(
     app.state.extractor = extractor
     app.state.queue_manager = queue_manager
     app.state.stream_hub = stream_hub
+    desktop_subscribers: set[asyncio.Queue[dict[str, object]]] = set()
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,
+        allow_origin_regex=CORS_ORIGIN_REGEX,
         allow_credentials=True,
         allow_methods=['*'],
         allow_headers=['*'],
@@ -84,6 +95,42 @@ def create_app(
     @app.get('/api/health')
     def health() -> dict[str, str]:
         return {'status': 'ok'}
+
+    @app.get('/api/desktop/status')
+    def desktop_status() -> dict[str, object]:
+        return {
+            'shell': os.environ.get('DOWN4MORE_SHELL', 'web'),
+            'electronConnected': len(desktop_subscribers) > 0,
+        }
+
+    @app.post('/api/desktop/open')
+    async def desktop_open(body: DesktopOpenBody) -> dict[str, int]:
+        urls = [u.strip() for u in body.urls if u.strip()]
+        payload: dict[str, object] = {'urls': urls}
+        for queue in list(desktop_subscribers):
+            await queue.put(payload)
+        return {'delivered': len(desktop_subscribers)}
+
+    @app.get('/api/desktop/events')
+    async def desktop_events(request: Request) -> StreamingResponse:
+        queue: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+        desktop_subscribers.add(queue)
+
+        async def event_generator() -> AsyncIterator[str]:
+            try:
+                yield format_sse({'type': 'connected'})
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        payload = await asyncio.wait_for(queue.get(), timeout=25.0)
+                        yield format_sse(payload)
+                    except asyncio.TimeoutError:
+                        yield ': keepalive\n\n'
+            finally:
+                desktop_subscribers.discard(queue)
+
+        return sse_response(event_generator())
 
     static_root = _resolve_static_dir()
     if static_root is not None:

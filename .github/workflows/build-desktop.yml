@@ -6,6 +6,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -14,14 +17,23 @@ jobs:
         include:
           - os: ubuntu-latest
             platform_flag: --linux
-            bin_name: down4more-backend
-            artifact_glob: electron/dist/*.AppImage
+            backend_bin: down4more-backend
+            artifact_glob: |
+              electron/dist/*.deb
+              electron/dist/*.AppImage
+              electron/dist/*.blockmap
           - os: windows-latest
             platform_flag: --win
-            bin_name: down4more-backend.exe
-            artifact_glob: electron/dist/*.exe
+            backend_bin: down4more-backend.exe
+            artifact_glob: |
+              electron/dist/*.exe
+              electron/dist/*.blockmap
 
     runs-on: ${{ matrix.os }}
+    env:
+      # Never try to code-sign with a developer identity that isn't on the runner.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +45,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
 
       - name: Build Angular frontend
         run: |
@@ -40,19 +54,52 @@ jobs:
           npm run build
 
       - name: Build Python backend binary
+        shell: bash
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt pyinstaller
-          pyinstaller --onefile --name down4more-backend --distpath electron/backend-bin backend/run_server.py
+
+          # Never ship a binary built for another OS (this is what made the
+          # earlier Windows package contain a Linux ELF backend and fail to start).
+          rm -rf electron/backend-bin
+          mkdir -p electron/backend-bin
+
+          pyinstaller --clean --noconfirm --onefile \
+            --name down4more-backend \
+            --distpath electron/backend-bin \
+            backend/run_server.py
+
+          ls -l electron/backend-bin
+          test -f "electron/backend-bin/${{ matrix.backend_bin }}"
+
+      - name: Install Electron dependencies
+        working-directory: electron
+        run: npm ci
 
       - name: Package Electron app
         working-directory: electron
-        run: |
-          npm ci
-          npx electron-builder ${{ matrix.platform_flag }}
+        run: npx electron-builder ${{ matrix.platform_flag }} --publish never
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: down4more-${{ matrix.os }}
           path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/**
+          generate_release_notes: true

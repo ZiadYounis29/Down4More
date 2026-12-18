@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "description": "Electron desktop wrapper for Down4More",
-  "author": "Down4More",
+  "homepage": "https://github.com/ZiadYounis29/Down4More",
+  "author": {
+    "name": "Down4More",
+    "email": "ziadyounis299@gmail.com"
+  },
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -34,6 +38,10 @@
         "to": "backend-bin"
       },
       {
+        "from": "../chrome-extension",
+        "to": "chrome-extension"
+      },
+      {
         "from": "../backend",
         "to": "backend",
         "filter": [
@@ -47,14 +55,29 @@
     ],
     "linux": {
       "target": [
+        "deb",
         "AppImage"
       ],
-      "category": "AudioVideo"
+      "category": "AudioVideo",
+      "mimeTypes": [
+        "x-scheme-handler/down4more"
+      ],
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "Down4More"
+        }
+      }
     },
     "win": {
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     },
     "mac": {
       "target": [

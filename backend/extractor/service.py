@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Any, AsyncIterator
 
+import httpx
 import yt_dlp
 
 from ..schemas import (
@@ -337,8 +338,18 @@ class YtDlpExtractorService:
             )
 
     @staticmethod
-    def _select_preview_stream(info: dict[str, Any]) -> tuple[str, dict[str, str]]:
-        """Pick the lowest-bandwidth muxed (or video) stream from an extracted info dict."""
+    def _select_preview_stream(
+        info: dict[str, Any],
+        *,
+        require_audio: bool = False,
+        video_only_fallback: bool = False,
+    ) -> tuple[str, dict[str, str]]:
+        """Pick the lowest-bandwidth muxed (or video) stream from an extracted info dict.
+
+        YouTube sometimes only exposes adaptive video/audio formats to the default
+        player client.  A video-only preview plays silently, so callers can require
+        a muxed stream and retry extraction with a client that still provides one.
+        """
         if _is_live_stream(info):
             raise _LiveStreamError('Live streams are not supported')
 
@@ -347,13 +358,19 @@ class YtDlpExtractorService:
             f for f in formats
             if f.get('vcodec') not in (None, 'none') and f.get('acodec') not in (None, 'none')
         ]
-        candidates = muxed or [f for f in formats if f.get('vcodec') not in (None, 'none')]
+        video_only = [f for f in formats if f.get('vcodec') not in (None, 'none')]
+        if video_only_fallback:
+            candidates = video_only
+        else:
+            candidates = muxed if require_audio else (muxed or video_only)
         if not candidates:
-            raise yt_dlp.utils.DownloadError('No playable preview stream found')
+            reason = 'No preview stream with audio found' if require_audio else 'No playable preview stream found'
+            raise yt_dlp.utils.DownloadError(reason)
 
         best = min(
             candidates,
             key=lambda f: (
+                0 if f.get('protocol') in (None, 'https', 'http') else 1,
                 0 if f.get('ext') == 'mp4' else 1,
                 int(f.get('height') or 9999),
                 float(f.get('tbr') or 99999.0),
@@ -369,7 +386,8 @@ class YtDlpExtractorService:
     def _cache_preview_from_info(self, url: str, info: dict[str, Any]) -> tuple[str, dict[str, str]] | None:
         """Best-effort populate ``_preview_cache`` from an already-extracted info dict."""
         try:
-            stream_url, headers = self._select_preview_stream(info)
+            # Never poison the preview cache with a silent video-only stream.
+            stream_url, headers = self._select_preview_stream(info, require_audio=True)
         except Exception:
             return None
         with self._lock:
@@ -379,8 +397,19 @@ class YtDlpExtractorService:
             self._preview_cache[url] = (time.monotonic() + self._cache_ttl_sec, stream_url, headers)
         return stream_url, dict(headers)
 
+    @staticmethod
+    def _is_stream_forbidden(stream_url: str, headers: dict[str, str]) -> bool:
+        """Return True only if an upstream Range probe explicitly returns 403 or 410."""
+        req_headers = {**headers, 'Range': 'bytes=0-0'}
+        try:
+            with httpx.Client(follow_redirects=True, timeout=5.0) as client:
+                with client.stream('GET', stream_url, headers=req_headers) as resp:
+                    return resp.status_code in (403, 410)
+        except httpx.HTTPError:
+            return False
+
     def resolve_preview_stream(self, url: str, *, refresh: bool = False) -> tuple[str, dict[str, str]]:
-        """Return ``(stream_url, http_headers)`` for the lowest-bandwidth muxed preview."""
+        """Return ``(stream_url, http_headers)`` for the lowest-bandwidth playable preview."""
         with self._lock:
             if refresh:
                 self._preview_cache.pop(url, None)
@@ -390,7 +419,33 @@ class YtDlpExtractorService:
                     return cached[1], dict(cached[2])
 
         info = self._extract_raw(url, extract_flat=False)
-        stream_url, headers = self._select_preview_stream(info)
+        stream_url: str | None = None
+        headers: dict[str, str] = {}
+
+        try:
+            cand_url, cand_headers = self._select_preview_stream(info, require_audio=True)
+            if not self._is_stream_forbidden(cand_url, cand_headers):
+                stream_url, headers = cand_url, cand_headers
+        except yt_dlp.utils.DownloadError:
+            pass
+
+        if stream_url is None:
+            # Default YouTube clients sometimes return only adaptive formats or a
+            # 403-gated muxed URL.  Try android/android_vr for a working muxed stream
+            # first; if those also fail or 403, fall back to a playable video-only
+            # stream rather than returning 403 and breaking the preview player.
+            try:
+                fallback_info = self._extract_raw(url, extract_flat=False, preview_audio=True)
+                cand_url, cand_headers = self._select_preview_stream(
+                    fallback_info, require_audio=True
+                )
+                if not self._is_stream_forbidden(cand_url, cand_headers):
+                    stream_url, headers = cand_url, cand_headers
+            except Exception:
+                pass
+
+        if stream_url is None:
+            stream_url, headers = self._select_preview_stream(info, video_only_fallback=True)
         with self._lock:
             if len(self._preview_cache) > 256:
                 now = time.monotonic()
@@ -400,10 +455,20 @@ class YtDlpExtractorService:
 
     # ----------------------------------------------------------------- yt-dlp
 
-    def _extract_raw(self, url: str, *, extract_flat: str | bool = False) -> dict[str, Any]:
+    def _extract_raw(
+        self,
+        url: str,
+        *,
+        extract_flat: str | bool = False,
+        preview_audio: bool = False,
+    ) -> dict[str, Any]:
+        extra = None
+        if preview_audio:
+            extra = {'extractor_args': {'youtube': {'player_client': ['android', 'android_vr']}}}
         opts = build_ydl_opts(
             extract_flat=extract_flat,
             cookies_from_browser=self._cookies_from_browser,
+            extra=extra,
         )
         last_exc: Exception | None = None
         for attempt in range(self._auto_retries + 1):

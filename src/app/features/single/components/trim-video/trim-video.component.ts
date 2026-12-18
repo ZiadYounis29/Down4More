@@ -462,6 +462,15 @@ export class TrimVideoComponent {
   }
 
   protected onVideoError(): void {
+    const video = this.videoElRef()?.nativeElement;
+    console.error(
+      '[trim-video] video error ' +
+        JSON.stringify({
+          code: video?.error?.code,
+          message: video?.error?.message,
+          src: video?.currentSrc,
+        }),
+    );
     this.videoFailed.set(true);
     this.buffering.set(false);
     this.pausePlayback();
