@@ -101,7 +101,7 @@ export class ItemContainerComponent<T> {
 
   constructor() {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      const mq = window.matchMedia('(max-width: 720px)');
+      const mq = window.matchMedia('(max-width: 960px)');
       this.isCompact.set(mq.matches);
       const onChange = (e: MediaQueryListEvent) => this.isCompact.set(e.matches);
       mq.addEventListener('change', onChange);

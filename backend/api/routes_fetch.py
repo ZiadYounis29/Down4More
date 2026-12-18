@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 import httpx
 
 from ..core.sse import format_sse, sse_response
-from ..schemas import FetchBody, FetchResult, PrioritizeFetchBody
+from ..schemas import FetchBody, FetchResult, PrioritizeFetchBody, model_dump_compat
 
 router = APIRouter(prefix='/api', tags=['fetch'])
 
@@ -28,8 +28,8 @@ def fetch_info(body: FetchBody, request: Request) -> FetchResult:
     return extractor.fetch_info(urls)
 
 
-@router.post('/fetch/prioritize', status_code=204)
-def prioritize_fetch(body: PrioritizeFetchBody, request: Request) -> None:
+@router.post('/fetch/prioritize', status_code=204, response_model=None, response_class=Response)
+def prioritize_fetch(body: PrioritizeFetchBody, request: Request):
     """Prioritize background playlist enrichment for the user's chosen item IDs."""
     extractor = request.app.state.extractor
     if extractor is not None and body.ids:
@@ -47,7 +47,7 @@ async def stream_enrichment(request: Request) -> StreamingResponse:
         async for patch in extractor.stream_enrichment():
             if await request.is_disconnected():
                 break
-            yield format_sse(patch.model_dump(mode='json'))
+            yield format_sse(model_dump_compat(patch, mode='json'))
 
     return sse_response(event_generator())
 

@@ -9,15 +9,28 @@ collide.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from ..schemas import AppSettings, AppSettingsPatch, DownloadItem, SingleExtras
+from ..schemas import (
+    AppSettings,
+    AppSettingsPatch,
+    DownloadItem,
+    SingleExtras,
+    model_copy_compat,
+    model_dump_compat,
+    model_dump_json_compat,
+    model_validate_json_compat,
+)
 
-DEFAULT_DOWNLOAD_DIR = str(Path.home() / 'Downloads' / 'Down4More')
+DEFAULT_DOWNLOAD_DIR = os.environ.get(
+    'DOWN4MORE_DOWNLOAD_DIR',
+    str(Path.home() / 'Downloads' / 'Down4More'),
+)
 DEFAULT_DB_PATH = str(Path.home() / '.down4more' / 'down4more.db')
 
 # Sentinel distinguishing "argument omitted (keep existing DB value)" from "explicitly None (clear to NULL)"
@@ -155,7 +168,7 @@ class Database:
 
         Omitted keyword args preserve existing DB values; passing `None` explicitly clears them to NULL.
         """
-        payload_json = item.model_dump_json()
+        payload_json = model_dump_json_compat(item)
         with self._tx() as conn:
             existing = conn.execute(
                 'SELECT dismissed, part_path, output_path, extras_json FROM downloads WHERE id = ?',
@@ -181,7 +194,7 @@ class Database:
             elif extras is None:
                 final_extras = None
             else:
-                final_extras = extras.model_dump_json()  # type: ignore[union-attr]
+                final_extras = model_dump_json_compat(extras)  # type: ignore[arg-type]
 
             conn.execute(
                 """
@@ -226,8 +239,12 @@ class Database:
             ).fetchone()
             if not row:
                 return None
-            item = DownloadItem.model_validate_json(row['payload_json'])
-            extras = SingleExtras.model_validate_json(row['extras_json']) if row['extras_json'] else None
+            item = model_validate_json_compat(DownloadItem, row['payload_json'])
+            extras = (
+                model_validate_json_compat(SingleExtras, row['extras_json'])
+                if row['extras_json']
+                else None
+            )
             return item, extras, row['part_path']
 
     def list_visible_downloads(self) -> list[DownloadItem]:
@@ -236,7 +253,7 @@ class Database:
             rows = self._conn.execute(
                 'SELECT payload_json FROM downloads WHERE dismissed = 0 ORDER BY priority ASC, rowid ASC'
             ).fetchall()
-            return [DownloadItem.model_validate_json(r['payload_json']) for r in rows]
+            return [model_validate_json_compat(DownloadItem, r['payload_json']) for r in rows]
 
     def list_history(self, query: str | None = None) -> list[DownloadItem]:
         """Return finished/failed downloads newest-first, optionally filtered by title."""
@@ -260,7 +277,7 @@ class Database:
                     ORDER BY finished_at DESC, rowid DESC
                     """
                 ).fetchall()
-            return [DownloadItem.model_validate_json(r['payload_json']) for r in rows]
+            return [model_validate_json_compat(DownloadItem, r['payload_json']) for r in rows]
 
     def set_dismissed(self, ids: list[str], dismissed: bool = True) -> None:
         """Hide completed/failed items from the Downloads view while keeping them in History."""
@@ -316,12 +333,12 @@ class Database:
     def update_settings(self, patch: AppSettingsPatch) -> AppSettings:
         """Apply partial updates to the singleton settings row and return the updated model."""
         current = self.get_settings()
-        updates = patch.model_dump(exclude_unset=True)
+        updates = model_dump_compat(patch, exclude_unset=True)
         # Keep non-nullable fields intact if explicitly passed None, except speedLimitKbps which IS nullable
         cleaned = {
             k: v for k, v in updates.items() if v is not None or k == 'speedLimitKbps'
         }
-        updated = current.model_copy(update=cleaned)
+        updated = model_copy_compat(current, update=cleaned)
         with self._tx() as conn:
             conn.execute(
                 """

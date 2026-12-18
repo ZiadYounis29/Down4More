@@ -4,6 +4,7 @@ import {
   DestroyRef,
   ElementRef,
   HostListener,
+  Injectable,
   computed,
   inject,
   input,
@@ -31,12 +32,21 @@ import {
   resolveAspectRatio,
   round1,
 } from '@features/single/components/frame-size/frameSizeMath';
-import { environment } from '../../../../../environments/environment';
+import { resolveApiBaseUrl } from '@core/services/api-base';
 import { formatClock } from './formatClock';
 import { TimeShiftInputComponent } from './time-shift-input.component';
 import { mergePlayRanges, nextSeekTarget, resolvePinTargetIndex } from './trimPlayback';
 
 let nextMaskId = 0;
+
+export const DEFAULT_PREVIEW_VOLUME = 0.6;
+
+/** Preserves preview volume and mute state across videos within the current app session. */
+@Injectable({ providedIn: 'root' })
+export class PreviewAudioStateService {
+  readonly muted = signal(false);
+  readonly volume = signal(DEFAULT_PREVIEW_VOLUME);
+}
 
 const SEGMENT_COLORS = [
   '#5EC8FF', // seg 1 - cyan
@@ -106,9 +116,10 @@ export class TrimVideoComponent {
   readonly selectedIndex = signal(-1);
   private readonly lastTouchedIndex = signal<number | null>(null);
   readonly dragging = signal<{ segIndex: number; which: 'start' | 'end' } | null>(null);
+  private readonly audioState = inject(PreviewAudioStateService);
   readonly playing = signal(false);
-  readonly muted = signal(false);
-  readonly volume = signal(1);
+  readonly muted = this.audioState.muted;
+  readonly volume = this.audioState.volume;
   readonly expanded = signal(false);
   protected readonly expandedPlaceholderHeight = signal<number | null>(null);
   private savedScrollY: number | null = null;
@@ -129,7 +140,7 @@ export class TrimVideoComponent {
     if (!url || this.previewKind() !== 'proxy') return null;
     const nonce = this.previewNonce();
     const bust = nonce > 0 ? `&refresh=true&_=${nonce}` : '';
-    return `${environment.apiBaseUrl}/preview?url=${encodeURIComponent(url)}${bust}`;
+    return `${resolveApiBaseUrl()}/preview?url=${encodeURIComponent(url)}${bust}`;
   });
 
   private readonly destroyRef = inject(DestroyRef);
@@ -246,8 +257,14 @@ export class TrimVideoComponent {
   protected toggleMute(): void {
     const next = !this.muted();
     this.muted.set(next);
+    if (!next && this.volume() === 0) {
+      this.volume.set(DEFAULT_PREVIEW_VOLUME);
+    }
     const video = this.videoElRef()?.nativeElement;
-    if (video) video.muted = next;
+    if (video) {
+      video.volume = this.volume();
+      video.muted = next;
+    }
   }
 
   protected onVolumeInput(event: Event): void {
@@ -424,7 +441,12 @@ export class TrimVideoComponent {
   }
 
   protected onVideoLoadedMetadata(): void {
-    const dur = this.videoElRef()?.nativeElement?.duration;
+    const video = this.videoElRef()?.nativeElement;
+    if (video) {
+      video.volume = this.volume();
+      video.muted = this.muted();
+    }
+    const dur = video?.duration;
     if (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) {
       this.detectedDurationSec.set(Math.round(dur));
     }

@@ -1,2 +1,2 @@
-$bp-compact: 720px;
+$bp-compact: 960px;
 @mixin compact { @media (max-width: $bp-compact) { @content; } }

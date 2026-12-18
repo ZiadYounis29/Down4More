@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from ..core.sse import format_sse, sse_response
 from ..downloader.runner import detect_browser_from_headers
-from ..schemas import ControlBody, StartDownloadsBody
+from ..schemas import ControlBody, StartDownloadsBody, model_dump_compat
 
 router = APIRouter(prefix='/api/downloads', tags=['downloads'])
 
@@ -48,8 +48,8 @@ class DownloadStreamHub:
                 q.put_nowait(None)
 
 
-@router.post('', status_code=204)
-def start_downloads(body: StartDownloadsBody, request: Request) -> None:
+@router.post('', status_code=204, response_model=None, response_class=Response)
+def start_downloads(body: StartDownloadsBody, request: Request):
     """Enqueue DownloadRequest items with current AppSettings."""
     if not body.requests:
         return
@@ -67,8 +67,8 @@ def start_downloads(body: StartDownloadsBody, request: Request) -> None:
     request.app.state.stream_hub.notify()
 
 
-@router.post('/control', status_code=204)
-def control_downloads(body: ControlBody, request: Request) -> None:
+@router.post('/control', status_code=204, response_model=None, response_class=Response)
+def control_downloads(body: ControlBody, request: Request):
     """Apply pause, resume, cancel, retry, remove, prioritize, or dismiss."""
     if not body.ids:
         return
@@ -105,4 +105,4 @@ async def stream_downloads(request: Request) -> StreamingResponse:
 
 
 def _format_sse(items: list) -> str:
-    return format_sse([item.model_dump(mode='json') for item in items])
+    return format_sse([model_dump_compat(item, mode='json') for item in items])

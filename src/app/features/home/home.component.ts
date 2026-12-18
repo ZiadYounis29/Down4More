@@ -7,6 +7,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, ActivatedRoute } from '@angular/router';
+import { AndroidShareService } from '@core/services/android-share.service';
 import { FetchInfoService } from '@core/services/fetch-info.service';
 import { UrlParserService } from '@core/services/url-parser.service';
 import { LogoComponent } from '@shared/components/logo';
@@ -29,6 +30,7 @@ export class HomeComponent {
   private readonly homeState = inject(HomeStateService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  protected readonly android = inject(AndroidShareService);
 
   constructor() {
     const incomingUrls = this.route.snapshot.queryParamMap.get('urls');

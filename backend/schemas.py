@@ -7,9 +7,50 @@ can swap MockApiService for HttpApiService with zero UI changes.
 
 from __future__ import annotations
 
-from typing import AsyncIterator, Literal, Protocol
+from typing import Any, AsyncIterator, Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
+
+_PYDANTIC_V2 = hasattr(BaseModel, 'model_dump')
+_TModel = TypeVar('_TModel', bound=BaseModel)
+
+
+def model_dump_compat(
+    model: BaseModel, *, mode: str = 'python', exclude_unset: bool = False
+) -> dict[str, Any]:
+    """Serialize a Pydantic model across v1 (Android Chaquopy) and v2 (desktop)."""
+    if _PYDANTIC_V2:
+        return model.model_dump(mode=mode, exclude_unset=exclude_unset)
+    return model.dict(exclude_unset=exclude_unset)
+
+
+def model_dump_json_compat(model: BaseModel) -> str:
+    """Serialize a Pydantic model to JSON across v1 and v2."""
+    if _PYDANTIC_V2:
+        return model.model_dump_json()
+    return model.json()
+
+
+def model_validate_json_compat(cls: type[_TModel], raw: str | bytes) -> _TModel:
+    """Parse a JSON string into a Pydantic model across v1 and v2."""
+    if _PYDANTIC_V2:
+        return cls.model_validate_json(raw)
+    return cls.parse_raw(raw)
+
+
+def model_copy_compat(model: _TModel, *, update: dict[str, Any] | None = None, deep: bool = False) -> _TModel:
+    """Copy a Pydantic model with field updates across v1 and v2."""
+    if _PYDANTIC_V2:
+        return model.model_copy(update=update, deep=deep)
+    return model.copy(update=update, deep=deep)
+
+
+if not _PYDANTIC_V2:
+    BaseModel.model_copy = lambda self, *, update=None, deep=False: self.copy(update=update, deep=deep)  # type: ignore[attr-defined]
+    BaseModel.model_dump = lambda self, *, mode='python', exclude_unset=False, **kw: self.dict(exclude_unset=exclude_unset, **kw)  # type: ignore[attr-defined]
+    BaseModel.model_dump_json = lambda self, **kw: self.json(**kw)  # type: ignore[attr-defined]
+    BaseModel.model_validate = classmethod(lambda cls, obj, **kw: cls.parse_obj(obj))  # type: ignore[attr-defined]
+    BaseModel.model_validate_json = classmethod(lambda cls, raw, **kw: cls.parse_raw(raw))  # type: ignore[attr-defined]
 
 MediaMode = Literal['video+audio', 'audio-only', 'video-only']
 DownloadStatus = Literal['queued', 'downloading', 'paused', 'processing', 'done', 'failed']
@@ -203,7 +244,7 @@ class YtdlpStatus(BaseModel):
 
 
 class FetchBody(BaseModel):
-    urls: list[str] = Field(min_length=1)
+    urls: list[str] = Field(min_length=1) if _PYDANTIC_V2 else Field(min_items=1)
 
 
 class StartDownloadsBody(BaseModel):

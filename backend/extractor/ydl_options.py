@@ -102,6 +102,9 @@ def build_ydl_opts(
     js_runtimes = _detect_js_runtimes()
     if js_runtimes:
         opts['js_runtimes'] = js_runtimes
+    ffmpeg_bin = os.environ.get('DOWN4MORE_FFMPEG_BIN')
+    if ffmpeg_bin:
+        opts['ffmpeg_location'] = ffmpeg_bin
     if extract_flat:
         opts['extract_flat'] = extract_flat
     if cookies_from_browser:

@@ -7,7 +7,7 @@ import {
   DownloadRequest,
   FetchResult,
 } from '@core/models';
-import { environment } from '../../../environments/environment';
+import { resolveApiBaseUrl } from './api-base';
 import { ApiService } from './api.service';
 import { detectClientBrowser } from './settings.service';
 
@@ -15,7 +15,7 @@ import { detectClientBrowser } from './settings.service';
 export class HttpApiService extends ApiService {
   private readonly http = inject(HttpClient);
   private readonly zone = inject(NgZone);
-  private readonly base = environment.apiBaseUrl;
+  private readonly base = resolveApiBaseUrl();
 
   private readonly sharedDownloads$ = new Observable<DownloadItem[]>((subscriber) => {
     if (typeof EventSource === 'undefined') {

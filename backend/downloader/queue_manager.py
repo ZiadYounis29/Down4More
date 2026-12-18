@@ -28,6 +28,7 @@ from ..schemas import (
     DownloadItem,
     DownloadRequest,
     DownloadOptionsCatalog,
+    model_dump_compat,
 )
 
 # Fallback catalog used when a DownloadRequest's item carries no per-video catalog.
@@ -119,7 +120,7 @@ class DownloadQueueManager:
                         suffix += 1
                     job_id = f'{req.item.id}_{suffix}'
 
-                item_data = req.item.model_dump()
+                item_data = model_dump_compat(req.item)
                 item_data['id'] = job_id
                 item = DownloadItem(
                     **item_data,

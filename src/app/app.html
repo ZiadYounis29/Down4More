@@ -7,3 +7,43 @@
     </div>
   }
 </div>
+
+@if (share.batchNotice(); as notice) {
+  <div class="share-toast" role="status" aria-live="polite">{{ notice }}</div>
+}
+
+@if (share.pendingPromptUrls().length > 0) {
+  <div class="share-backdrop" (click)="share.dismissPrompt()">
+    <div
+      class="share-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-modal-title"
+      (click)="$event.stopPropagation()"
+    >
+      <h2 id="share-modal-title" class="share-modal__title">Shared link</h2>
+      <p class="share-modal__url">{{ share.pendingPromptUrls()[0] }}</p>
+      @if (share.error(); as err) {
+        <p class="share-modal__error" role="alert">{{ err }}</p>
+      }
+      <div class="share-modal__actions">
+        <button
+          type="button"
+          class="btn btn--secondary"
+          [disabled]="share.fetching()"
+          (click)="share.addToBatchFromPrompt()"
+        >
+          Add to Batch
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          [disabled]="share.fetching()"
+          (click)="share.downloadFromPrompt()"
+        >
+          {{ share.fetching() ? 'Loading…' : 'Download' }}
+        </button>
+      </div>
+    </div>
+  </div>
+}

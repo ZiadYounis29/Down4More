@@ -245,8 +245,7 @@ async function openInDown4More(urls = []) {
           body: JSON.stringify({ urls }),
         });
         if (openRes.ok) {
-          setStatus('ready', '✓ Sent to Down4More.');
-          setTimeout(() => window.close(), 350);
+          window.close();
           return;
         }
       }
@@ -257,7 +256,7 @@ async function openInDown4More(urls = []) {
   } catch {
     // Backend is not reachable; fall back to protocol deep-link
   }
-  chrome.tabs.create({ url: `down4more://open${query}` });
+  chrome.tabs.create({ url: `downformore://open${query}` });
 }
 
 sendBtn.addEventListener('click', () => {

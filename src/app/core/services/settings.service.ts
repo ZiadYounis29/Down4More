@@ -3,6 +3,7 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { DownloadOptionsCatalog, DownloadSettings, MediaMode } from '@core/models';
 import { defaultDownloadSettings } from '@core/utils';
 import { environment } from '../../../environments/environment';
+import { resolveApiBaseUrl } from './api-base';
 
 export type YtdlpChannel = 'stable' | 'nightly';
 export type CollisionMode = 'rename' | 'overwrite';
@@ -108,7 +109,7 @@ function isNewerVersion(latest: string | null, current: string | null): boolean 
 @Injectable({ providedIn: 'root' })
 export class SettingsService {
   private readonly http = inject(HttpClient, { optional: true });
-  private readonly base = environment.apiBaseUrl;
+  private readonly base = resolveApiBaseUrl();
 
   readonly settings = signal<UserSettings>(this.loadLocal());
   readonly ytdlpVersion = signal<string | null>(environment.useMockApi ? '2025.12.01 (mock)' : null);

@@ -187,6 +187,7 @@ describe('TrimVideoComponent', () => {
     fixture.detectChanges();
 
     const muteBtn = fixture.nativeElement.querySelector('[aria-label="Mute"]') as HTMLButtonElement;
+    expect(component.volume()).toBe(0.6);
     expect(component.muted()).toBe(false);
     muteBtn.click();
     fixture.detectChanges();
@@ -213,6 +214,18 @@ describe('TrimVideoComponent', () => {
     fixture.detectChanges();
     expect(component.expanded()).toBe(false);
     expect(fixture.nativeElement.querySelector('.trim-backdrop')).toBeNull();
+
+    // Volume & mute state persist across new TrimVideoComponent instances in the same session
+    const volSlider2 = fixture.nativeElement.querySelector('.vol-slider') as HTMLInputElement;
+    volSlider2.value = '0.25';
+    volSlider2.dispatchEvent(new Event('input'));
+    (fixture.nativeElement.querySelector('[aria-label="Mute"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const nextFixture = TestBed.createComponent(TrimVideoComponent);
+    expect(nextFixture.componentInstance.volume()).toBe(0.25);
+    expect(nextFixture.componentInstance.muted()).toBe(true);
+    nextFixture.destroy();
   });
 
   it('merges overlapping ranges, jumps to next segment, loops at end, and resolves overlapping pin target', () => {

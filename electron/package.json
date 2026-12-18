@@ -1,8 +1,8 @@
 {
-  "name": "down4more-electron",
+  "name": "down4more",
   "version": "0.1.0",
   "private": true,
-  "description": "Electron desktop wrapper for Down4More",
+  "description": "Universal video downloader",
   "homepage": "https://github.com/ZiadYounis29/Down4More",
   "author": {
     "name": "Down4More",
@@ -26,7 +26,8 @@
     },
     "files": [
       "main.js",
-      "preload.js"
+      "preload.js",
+      "build/icon.png"
     ],
     "extraResources": [
       {
@@ -54,14 +55,13 @@
       }
     ],
     "linux": {
+      "icon": "build/icons",
+      "executableName": "down4more",
       "target": [
         "deb",
         "AppImage"
       ],
       "category": "AudioVideo",
-      "mimeTypes": [
-        "x-scheme-handler/down4more"
-      ],
       "desktop": {
         "entry": {
           "StartupWMClass": "Down4More"
@@ -69,6 +69,7 @@
       }
     },
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "nsis"
       ]
@@ -77,7 +78,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "mac": {
       "target": [
@@ -89,7 +92,7 @@
       {
         "name": "Down4More",
         "schemes": [
-          "down4more"
+          "downformore"
         ]
       }
     ]

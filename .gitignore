@@ -52,3 +52,6 @@ backend/.venv/
 *.db-shm
 *.part
 .pytest_cache/
+
+# Large Android native binaries (fetched in CI / local build)
+android/app/src/main/jniLibs/*/libffmpeg.so

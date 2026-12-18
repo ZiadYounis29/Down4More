@@ -38,7 +38,7 @@ let desktopEventReq = null;
 let pendingDeepLinkUrls = null;
 
 function extractDeepLinkUrls(rawUrl) {
-  if (!rawUrl || !rawUrl.startsWith('down4more://')) return null;
+  if (!rawUrl || (!rawUrl.startsWith('downformore://') && !rawUrl.startsWith('down4more://'))) return null;
   try {
     const parsed = new URL(rawUrl);
     const urlsParam = parsed.searchParams.get('urls');
@@ -68,6 +68,24 @@ function focusAndOpenUrls(urls) {
   mainWindow.show();
   mainWindow.focus();
   app.focus({ steal: true });
+  if (process.platform === 'linux') {
+    const focusLinuxWindow = () => {
+      execFile('i3-msg', ['[title="Down4More"] focus'], (err, stdout, stderr) => {
+        if (!err) {
+          logLine(`[i3-msg] ${stdout.trim()}`);
+          return;
+        }
+        logLine(`[i3-msg] err=${err.message} stderr=${(stderr || '').trim()}`);
+        execFile('wmctrl', ['-a', 'Down4More'], (wmErr) => {
+          if (wmErr) {
+            logLine(`[wmctrl] err=${wmErr.message}`);
+          }
+        });
+      });
+    };
+    focusLinuxWindow();
+    setTimeout(focusLinuxWindow, 200);
+  }
   if (Array.isArray(urls) && urls.length > 0) {
     const query =
       urls.length === 1
@@ -90,13 +108,13 @@ function registerLinuxAppImageProtocol() {
       `Exec="${appImagePath}" %u`,
       'Type=Application',
       'Terminal=false',
-      'MimeType=x-scheme-handler/down4more;',
+      'MimeType=x-scheme-handler/downformore;',
       'Categories=AudioVideo;',
       'StartupWMClass=Down4More',
       '',
     ].join('\n');
     fs.writeFileSync(desktopPath, desktopContent, 'utf8');
-    execFile('xdg-mime', ['default', 'down4more.desktop', 'x-scheme-handler/down4more'], () => {
+    execFile('xdg-mime', ['default', 'down4more.desktop', 'x-scheme-handler/downformore'], () => {
       execFile('update-desktop-database', [appsDir], () => {});
     });
   } catch (err) {
@@ -321,6 +339,7 @@ function createWindow(port, initialUrls = null) {
     minWidth: 880,
     minHeight: 620,
     autoHideMenuBar: true,
+    icon: path.join(__dirname, 'build', 'icon.png'),
     title: 'Down4More',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -368,12 +387,14 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('down4more', process.execPath, [path.resolve(process.argv[1])]);
+    app.setAsDefaultProtocolClient('downformore', process.execPath, [path.resolve(process.argv[1])]);
   } else {
-    app.setAsDefaultProtocolClient('down4more');
+    app.setAsDefaultProtocolClient('downformore');
   }
 
-  const initialDeepLink = process.argv.find((arg) => arg.startsWith('down4more://'));
+  const initialDeepLink = process.argv.find(
+    (arg) => arg.startsWith('downformore://') || arg.startsWith('down4more://')
+  );
   if (initialDeepLink) {
     pendingDeepLinkUrls = extractDeepLinkUrls(initialDeepLink);
   }
@@ -387,7 +408,9 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('second-instance', (_event, argv) => {
-    const deepLink = Array.isArray(argv) ? argv.find((arg) => arg.startsWith('down4more://')) : null;
+    const deepLink = Array.isArray(argv)
+      ? argv.find((arg) => arg.startsWith('downformore://') || arg.startsWith('down4more://'))
+      : null;
     const urls = deepLink ? extractDeepLinkUrls(deepLink) : [];
     focusAndOpenUrls(urls || []);
   });

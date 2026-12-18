@@ -18,6 +18,27 @@
     <p class="home__error" role="alert">{{ fetchError() }}</p>
   }
 
+  @if (android.isAndroid) {
+    <div class="home__browse">
+      <button
+        type="button"
+        class="btn btn--secondary"
+        [disabled]="fetching()"
+        (click)="android.openWebView('youtube')"
+      >
+        Browse YouTube
+      </button>
+      <button
+        type="button"
+        class="btn btn--secondary"
+        [disabled]="fetching()"
+        (click)="android.openWebView('music')"
+      >
+        Browse YT Music
+      </button>
+    </div>
+  }
+
   @if (links().length) {
     <d4m-url-list
       [entries]="links()"
