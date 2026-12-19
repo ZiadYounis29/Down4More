@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { MOCK_CATALOG, MOCK_MEDIA_ITEMS, MOCK_PLAYLIST_ITEMS } from '@core/mocks/mock-data';
 import { FetchResult } from '@core/models';
@@ -16,6 +16,7 @@ describe('HomeComponent', () => {
     await TestBed.configureTestingModule({
       imports: [HomeComponent],
       providers: [
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) } } },
         { provide: FetchInfoService, useValue: fetchSpy },
         { provide: Router, useValue: routerSpy },
       ],
