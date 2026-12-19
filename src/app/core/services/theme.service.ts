@@ -1,6 +1,13 @@
 import { effect, Injectable, signal } from '@angular/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export type Theme = 'light' | 'dark';
+
+interface SystemBarsPlugin {
+  setSystemBars(options: { bgColor: string; dark: boolean }): Promise<void>;
+}
+
+const SystemBarsBridge = registerPlugin<SystemBarsPlugin>('Down4MoreBridge');
 
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
@@ -15,6 +22,12 @@ export class ThemeService {
         localStorage.setItem(this.KEY, t);
       } catch {
         /* private mode: ignore */
+      }
+      if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+        void SystemBarsBridge.setSystemBars({
+          bgColor: t === 'dark' ? '#111418' : '#FDF0F0',
+          dark: t === 'dark',
+        }).catch(() => undefined);
       }
     });
   }

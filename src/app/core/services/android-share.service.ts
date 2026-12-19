@@ -78,8 +78,28 @@ export class AndroidShareService {
     }
   }
 
+  private sanitizeShareUrl(rawUrl: string): string {
+    try {
+      const u = new URL(rawUrl);
+      const host = u.hostname.replace(/^www\./, '').replace(/^m\./, '');
+      if (host === 'youtube.com' && u.pathname === '/watch' && u.searchParams.has('v')) {
+        const list = u.searchParams.get('list') ?? '';
+        // Strip auto-generated YouTube Mix/Radio playlists (e.g. list=RD...) when sharing a single video
+        if (list.startsWith('RD') || u.searchParams.has('start_radio')) {
+          u.searchParams.delete('list');
+          u.searchParams.delete('start_radio');
+          u.searchParams.delete('index');
+          return u.toString();
+        }
+      }
+    } catch {
+      /* leave invalid URLs to UrlParserService */
+    }
+    return rawUrl;
+  }
+
   handleWebViewSelection(rawUrl: string, mode: 'batch' | 'download'): void {
-    const parsed = this.parser.parse(rawUrl);
+    const parsed = this.parser.parse(this.sanitizeShareUrl(rawUrl));
     if (!parsed.valid) return;
 
     if (mode === 'batch') {
@@ -96,7 +116,7 @@ export class AndroidShareService {
   handleIncomingUrls(rawUrls: string[]): void {
     const validUrls: string[] = [];
     for (const raw of rawUrls) {
-      const parsed = this.parser.parse(raw);
+      const parsed = this.parser.parse(this.sanitizeShareUrl(raw));
       if (parsed.valid) {
         validUrls.push(parsed.url);
       }
