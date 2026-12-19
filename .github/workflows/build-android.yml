@@ -3,6 +3,8 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
@@ -34,14 +36,23 @@ jobs:
       - name: Build Angular & sync Capacitor Android
         run: |
           npm ci
-          npm run android:sync
+          npm run build
+          npx cap sync android
 
-      - name: Download static ffmpeg for Android
+      - name: Download Android FFmpeg binaries (arm64-v8a & x86_64)
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/x86_64
-          curl -fSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-arm64.gz" | gzip -d > android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
-          curl -fSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz" | gzip -d > android/app/src/main/jniLibs/x86_64/libffmpeg.so
-          chmod 755 android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so android/app/src/main/jniLibs/x86_64/libffmpeg.so
+          set -euo pipefail
+          for ABI in arm64-v8a x86_64; do
+            mkdir -p "android/app/src/main/jniLibs/${ABI}"
+            curl -fSL "https://github.com/husen-hn/ffmpeg-android-binary/releases/download/v2.0.0/${ABI}.zip" -o "/tmp/ffmpeg-${ABI}.zip"
+            rm -rf "/tmp/ffmpeg-${ABI}"
+            unzip -q "/tmp/ffmpeg-${ABI}.zip" -d "/tmp/ffmpeg-${ABI}"
+            cp "/tmp/ffmpeg-${ABI}/${ABI}/bin/ffmpeg" "android/app/src/main/jniLibs/${ABI}/libffmpeg.so"
+            cp "/tmp/ffmpeg-${ABI}/${ABI}/bin/ffprobe" "android/app/src/main/jniLibs/${ABI}/libffprobe.so"
+            cp "/tmp/ffmpeg-${ABI}/${ABI}/lib/"*.so "android/app/src/main/jniLibs/${ABI}/"
+            chmod 755 "android/app/src/main/jniLibs/${ABI}/libffmpeg.so" "android/app/src/main/jniLibs/${ABI}/libffprobe.so"
+            rm -rf "/tmp/ffmpeg-${ABI}.zip" "/tmp/ffmpeg-${ABI}"
+          done
 
       - name: Build Android Debug APK
         working-directory: android
