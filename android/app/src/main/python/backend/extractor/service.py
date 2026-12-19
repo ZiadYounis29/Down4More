@@ -85,15 +85,37 @@ def _estimate_size(fmt: dict[str, Any], duration_sec: float | None, fallback_kbp
 
 
 def _extract_captions(info: dict[str, Any]) -> list[CaptionTrack]:
-    """Extract deduplicated CaptionTrack list, placing manual tracks before auto."""
+    """Extract deduplicated CaptionTrack list, placing manual tracks before auto.
+
+    Within automatic captions, prioritize original spoken-language tracks
+    (``*-orig`` or matching ``info['language']``) before auto-translated ones,
+    since YouTube heavily rate-limits auto-translated subtitle endpoints.
+    """
     tracks: list[CaptionTrack] = []
     seen: set[tuple[str, bool]] = set()
+    video_lang = str(info.get('language') or '').strip().lower()
+    video_lang_base = video_lang.split('-')[0] if video_lang else ''
 
     for auto, key in ((False, 'subtitles'), (True, 'automatic_captions')):
         raw_map = info.get(key) or {}
         if not isinstance(raw_map, dict):
             continue
-        for lang, variants in raw_map.items():
+        items = list(raw_map.items())
+        if auto:
+            def _auto_priority(entry: tuple[str, Any]) -> tuple[int, str]:
+                lang_code = str(entry[0] or '').lower()
+                base = lang_code.split('-')[0]
+                if lang_code.endswith('-orig'):
+                    return (0, lang_code)
+                if video_lang and lang_code == video_lang:
+                    return (1, lang_code)
+                if video_lang_base and base == video_lang_base:
+                    return (2, lang_code)
+                return (3, lang_code)
+
+            items.sort(key=_auto_priority)
+
+        for lang, variants in items:
             if not lang or lang == 'live_chat':
                 continue
             pair = (lang, auto)

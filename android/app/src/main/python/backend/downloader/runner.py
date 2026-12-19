@@ -6,6 +6,7 @@ See `docs/backend-person-3-downloader.md` §4 for exact options and trim rules.
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 import threading
@@ -122,6 +123,22 @@ def _quality_height(quality: str | None) -> int | None:
 def _format_selector(settings_mode: str, quality: str | None) -> str:
     """Build the yt-dlp ``-f`` format selector for the given mode/quality."""
     height = _quality_height(quality)
+    is_android = os.environ.get('DOWN4MORE_SHELL') == 'android'
+    if is_android:
+        if settings_mode == 'video+audio':
+            if height:
+                return (
+                    f'bestvideo[height<={height}][vcodec!^=av01]+bestaudio/'
+                    f'bestvideo[height<={height}]+bestaudio/'
+                    f'best[height<={height}]/worstvideo+bestaudio/worst'
+                )
+            return 'bestvideo[vcodec!^=av01]+bestaudio/bestvideo+bestaudio/best'
+        if settings_mode == 'video-only':
+            if height:
+                return f'bestvideo[height<={height}][vcodec!^=av01]/bestvideo[height<={height}]/worstvideo'
+            return 'bestvideo[vcodec!^=av01]/bestvideo'
+        return 'bestaudio/best'
+
     if settings_mode == 'video+audio':
         if height:
             return f'bestvideo[height<={height}]+bestaudio/best[height<={height}]/worstvideo+bestaudio/worst'
@@ -215,7 +232,7 @@ def run_download(
     if settings.speedLimitKbps is not None and settings.speedLimitKbps > 0:
         ydl_opts['ratelimit'] = settings.speedLimitKbps * 1024
 
-    if trim_segments:
+    if trim_segments and os.environ.get('DOWN4MORE_SHELL') != 'android':
         ranges = [(s.startSec, s.endSec) for s in trim_segments]
         ydl_opts['download_ranges'] = download_range_func(None, ranges)
         ydl_opts['force_keyframes_at_cuts'] = True
@@ -433,12 +450,22 @@ def run_download(
                     continue
                 raise
             except yt_dlp.utils.DownloadError as exc:
+                err_lower = str(exc).lower()
                 if (
                     settings.cookiesBrowser == 'auto'
                     and 'cookiesfrombrowser' in ydl_opts
-                    and 'cookie' in str(exc).lower()
+                    and 'cookie' in err_lower
                 ):
                     ydl_opts.pop('cookiesfrombrowser', None)
+                    continue
+                if (
+                    'subtitle' in err_lower
+                    and (ydl_opts.get('writesubtitles') or ydl_opts.get('writeautomaticsub'))
+                ):
+                    ydl_opts.pop('writesubtitles', None)
+                    ydl_opts.pop('writeautomaticsub', None)
+                    ydl_opts.pop('subtitleslangs', None)
+                    ydl_opts.pop('subtitlesformat', None)
                     continue
                 if attempt >= max_retries:
                     raise

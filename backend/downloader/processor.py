@@ -5,6 +5,7 @@ See `docs/backend-person-3-downloader.md` §5 for exact filter and clamping rule
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -96,8 +97,13 @@ def _run_ffmpeg(args: list[str], label: str) -> None:
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        tail = (exc.stderr or '').strip()[-500:]
-        raise RuntimeError(f'ffmpeg {label} failed: {tail}') from exc
+        err_lines = [
+            ln.strip()
+            for ln in (exc.stderr or '').splitlines()
+            if ln.strip() and any(k in ln.lower() for k in ('error', 'invalid', 'failed', 'cannot', 'not found', 'unrecognized', 'unable', 'conversion'))
+        ]
+        summary = ' | '.join(err_lines[:4]) if err_lines else (exc.stderr or '').strip()[-500:]
+        raise RuntimeError(f'ffmpeg {label} failed: {summary}') from exc
 
 
 def _concat_segments(paths: list[Path], output_dir: Path) -> Path:
@@ -129,6 +135,9 @@ def _encode_args(input_path: Path, target_ext: str) -> list[str]:
     """Return fast video/audio encoding flags matching ``target_ext``."""
     ext = target_ext.lower().lstrip('.')
     in_ext = input_path.suffix.lower()
+    if os.environ.get('DOWN4MORE_SHELL') == 'android':
+        audio = ['-c:a', 'copy'] if in_ext != '.webm' else ['-c:a', 'aac', '-b:a', '192k']
+        return ['-c:v', 'mpeg4', '-q:v', '4', '-pix_fmt', 'yuv420p', '-fps_mode', 'cfr', '-r', '30', *audio]
     if ext == 'webm':
         audio = ['-c:a', 'copy'] if in_ext == '.webm' else ['-c:a', 'libopus', '-b:a', '128k']
         return [
@@ -137,6 +146,48 @@ def _encode_args(input_path: Path, target_ext: str) -> list[str]:
         ]
     audio = ['-c:a', 'copy'] if in_ext != '.webm' else ['-c:a', 'aac', '-b:a', '192k']
     return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', *audio]
+
+
+def _trim_local_segments(
+    src: Path,
+    segments: list[TrimSegment],
+    output_dir: Path,
+    target_ext: str,
+    *,
+    is_audio: bool = False,
+) -> list[Path]:
+    """Trim local file into segment files on Android (where ffmpeg lacks https/tls).
+
+    Uses stream copy (`-c copy`) with the source container extension so trimming
+    works reliably for every codec without requiring JNI MediaCodec encoders.
+    """
+    merged = _merge_trim_segments(segments)
+    out_ext = src.suffix.lstrip('.') or target_ext.lower().lstrip('.') or 'mp4'
+    trimmed: list[Path] = []
+    for idx, seg in enumerate(merged, start=1):
+        duration = max(0.1, float(seg.endSec) - float(seg.startSec))
+        out_file = output_dir / f'_android_trim_{idx}.{out_ext}'
+        if is_audio:
+            args = [
+                '-ss', str(seg.startSec),
+                '-t', str(duration),
+                '-i', str(src),
+                '-vn',
+                '-c:a', 'copy',
+                str(out_file),
+            ]
+        else:
+            args = [
+                '-ss', str(seg.startSec),
+                '-t', str(duration),
+                '-i', str(src),
+                '-c', 'copy',
+                '-avoid_negative_ts', 'make_zero',
+                str(out_file),
+            ]
+        _run_ffmpeg(args, f'android-trim-{idx}')
+        trimmed.append(out_file)
+    return trimmed
 
 
 def _apply_frame_size(
@@ -174,8 +225,15 @@ def _apply_frame_size(
         _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'crop')
 
     elif frame_size.fill == 'black':
-        # Crop region first, then scale + pad to target aspect with black.
-        if target is None:
+        # On Android, match the preview directly: black outside the selected region.
+        if os.environ.get('DOWN4MORE_SHELL') == 'android':
+            vf = (
+                f'[0:v]crop={cw}:{ch}:{cx}:{cy}[fg];'
+                f'[0:v]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill[bg];'
+                f'[bg][fg]overlay={cx}:{cy}'
+            )
+            _run_ffmpeg(['-i', str(input_path), '-filter_complex', vf, *enc_args, str(output)], 'black')
+        elif target is None:
             # No aspect target: just crop.
             vf = f'crop={cw}:{ch}:{cx}:{cy}'
             _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'black-crop')
@@ -199,8 +257,18 @@ def _apply_frame_size(
             _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'black')
 
     elif frame_size.fill == 'blur':
-        # Crop region first, then blurred background + scaled foreground overlay.
-        if target is None:
+        # On Android, match the preview directly: blurred full frame outside the selected region.
+        if os.environ.get('DOWN4MORE_SHELL') == 'android':
+            bg_w = max(2, _even(video_w // 4))
+            bg_h = max(2, _even(video_h // 4))
+            vf = (
+                f'[0:v]crop={cw}:{ch}:{cx}:{cy}[fg];'
+                f'[0:v]scale={bg_w}:{bg_h}:flags=bilinear,boxblur=6:3,'
+                f'scale={video_w}:{video_h}:flags=bilinear[bg];'
+                f'[bg][fg]overlay={cx}:{cy}'
+            )
+            _run_ffmpeg(['-i', str(input_path), '-filter_complex', vf, *enc_args, str(output)], 'blur')
+        elif target is None:
             vf = f'crop={cw}:{ch}:{cx}:{cy}'
             _run_ffmpeg(['-i', str(input_path), '-vf', vf, *enc_args, str(output)], 'blur-crop')
         else:
@@ -299,6 +367,12 @@ def _embed_captions(
     codec = _subtitle_codec(target_ext)
     if in_ext == target_ext or target_ext == 'mkv':
         va_args = ['-c:v', 'copy', '-c:a', 'copy']
+    elif os.environ.get('DOWN4MORE_SHELL') == 'android' and target_ext == 'webm':
+        # Bundled Android FFmpeg lacks libvpx/libopus, so mpeg4 cannot mux into webm.
+        # Keep the video untouched and let caller preserve the .srt sidecar fallback.
+        output = output_dir / f'_captioned_{video_path.stem}.{in_ext}'
+        shutil.copy2(video_path, output)
+        return output
     else:
         va_args = _encode_args(video_path, target_ext)
 
@@ -407,75 +481,114 @@ def process_media(
     - Respect ``extras.trimModes`` (``joined``, ``clips``, ``gif``)
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    modes = (extras.trimModes if extras and extras.trimModes else None) or ['joined']
-    if settings.mode == 'audio-only':
-        modes = [m for m in modes if m != 'gif'] or ['joined']
+    # Preserve the original downloaded path so subtitle discovery still searches
+    # the yt-dlp temp directory even after Android local trimming creates copies.
+    orig_subtitle_source = input_paths[0] if input_paths else None
+    temp_artifacts: list[Path] = []
 
-    filename = _build_filename(base_name, extras, settings)
-    stem = Path(filename).stem
-    outputs: list[Path] = []
+    is_android = os.environ.get('DOWN4MORE_SHELL') == 'android'
+    work_dir = output_dir
+    if is_android and input_paths and input_paths[0].parent != output_dir:
+        work_dir = input_paths[0].parent
+        work_dir.mkdir(parents=True, exist_ok=True)
 
-    def _finalize_single(
-        src: Path,
-        target_name: str,
-        *,
-        allow_captions: bool = True,
-        preserve_src: bool = False,
-    ) -> Path:
-        out_path = _collision_free_path(output_dir, target_name)
-        w = _prepare_video(src, output_dir, settings, extras)
-        if allow_captions and settings.captions.enabled:
-            if settings.captions.separateFile:
-                _write_caption_sidecar(w, settings, out_path, subtitle_source=src)
-            else:
-                w = _embed_captions(w, settings, output_dir, subtitle_source=src)
-        if w != out_path:
-            if preserve_src and w == src:
-                shutil.copy2(str(w), str(out_path))
-            else:
-                shutil.move(str(w), str(out_path))
-        return out_path
-
-    joined_out: Path | None = None
-    if 'joined' in modes:
-        joined_src = input_paths[0] if len(input_paths) == 1 else _concat_segments(input_paths, output_dir)
-        joined_out = _finalize_single(
-            joined_src,
-            filename,
-            preserve_src=('clips' in modes or 'gif' in modes),
-        )
-        outputs.append(joined_out)
-
-    if 'clips' in modes or ('gif' in modes and 'joined' not in modes):
-        will_reencode = settings.mode != 'audio-only' and bool(extras and extras.frameSize)
-        clip_sources = _split_clips(
-            input_paths,
-            extras.trim if extras else None,
-            output_dir,
-            settings.format,
-            fast_intermediate=will_reencode,
-        )
-        for idx, clip_src in enumerate(clip_sources, start=1):
-            clip_target = (
-                f'{stem} (clip {idx}).{settings.format}'
-                if len(clip_sources) > 1 or 'joined' in modes
-                else filename
+    try:
+        if (
+            is_android
+            and extras
+            and extras.trim
+            and len(input_paths) == 1
+        ):
+            input_paths = _trim_local_segments(
+                input_paths[0],
+                extras.trim,
+                work_dir,
+                settings.format,
+                is_audio=(settings.mode == 'audio-only'),
             )
-            if 'clips' in modes:
-                saved_clip = _finalize_single(clip_src, clip_target, allow_captions=('joined' not in modes))
-                outputs.append(saved_clip)
-                if 'gif' in modes and settings.mode != 'audio-only':
-                    gif_path = _collision_free_path(output_dir, f'{saved_clip.stem}.gif')
-                    outputs.append(_export_gif(saved_clip, gif_path))
-            elif 'gif' in modes and settings.mode != 'audio-only':
-                prepared = _prepare_video(clip_src, output_dir, settings, extras)
-                gif_name = f'{stem} (clip {idx}).gif' if len(clip_sources) > 1 else f'{stem}.gif'
-                gif_path = _collision_free_path(output_dir, gif_name)
-                outputs.append(_export_gif(prepared, gif_path))
-                if prepared != clip_src:
-                    prepared.unlink(missing_ok=True)
-    elif 'gif' in modes and joined_out is not None and settings.mode != 'audio-only':
-        gif_path = _collision_free_path(output_dir, f'{joined_out.stem}.gif')
-        outputs.append(_export_gif(joined_out, gif_path))
+            temp_artifacts.extend(input_paths)
+        modes = (extras.trimModes if extras and extras.trimModes else None) or ['joined']
+        if settings.mode == 'audio-only':
+            modes = [m for m in modes if m != 'gif'] or ['joined']
 
-    return outputs[0]
+        filename = _build_filename(base_name, extras, settings)
+        stem = Path(filename).stem
+        outputs: list[Path] = []
+
+        def _finalize_single(
+            src: Path,
+            target_name: str,
+            *,
+            allow_captions: bool = True,
+            preserve_src: bool = False,
+        ) -> Path:
+            out_path = _collision_free_path(output_dir, target_name)
+            sub_src = orig_subtitle_source or src
+            w = _prepare_video(src, work_dir, settings, extras)
+            if w != src:
+                temp_artifacts.append(w)
+            if allow_captions and settings.captions.enabled:
+                if settings.captions.separateFile:
+                    _write_caption_sidecar(w, settings, out_path, subtitle_source=sub_src)
+                else:
+                    captioned = _embed_captions(w, settings, work_dir, subtitle_source=sub_src)
+                    if captioned != w:
+                        temp_artifacts.append(captioned)
+                    w = captioned
+            if w != out_path:
+                if preserve_src and w == src:
+                    shutil.copy2(str(w), str(out_path))
+                else:
+                    shutil.move(str(w), str(out_path))
+            return out_path
+
+        joined_out: Path | None = None
+        if 'joined' in modes:
+            joined_src = input_paths[0] if len(input_paths) == 1 else _concat_segments(input_paths, work_dir)
+            if len(input_paths) > 1:
+                temp_artifacts.append(joined_src)
+            joined_out = _finalize_single(
+                joined_src,
+                filename,
+                preserve_src=('clips' in modes or 'gif' in modes),
+            )
+            outputs.append(joined_out)
+
+        if 'clips' in modes or ('gif' in modes and 'joined' not in modes):
+            will_reencode = settings.mode != 'audio-only' and bool(extras and extras.frameSize)
+            clip_sources = _split_clips(
+                input_paths,
+                extras.trim if extras else None,
+                work_dir,
+                settings.format,
+                fast_intermediate=will_reencode,
+            )
+            for idx, clip_src in enumerate(clip_sources, start=1):
+                clip_target = (
+                    f'{stem} (clip {idx}).{settings.format}'
+                    if len(clip_sources) > 1 or 'joined' in modes
+                    else filename
+                )
+                if 'clips' in modes:
+                    saved_clip = _finalize_single(clip_src, clip_target, allow_captions=('joined' not in modes))
+                    outputs.append(saved_clip)
+                    if 'gif' in modes and settings.mode != 'audio-only':
+                        gif_path = _collision_free_path(output_dir, f'{saved_clip.stem}.gif')
+                        outputs.append(_export_gif(saved_clip, gif_path))
+                elif 'gif' in modes and settings.mode != 'audio-only':
+                    prepared = _prepare_video(clip_src, work_dir, settings, extras)
+                    gif_name = f'{stem} (clip {idx}).gif' if len(clip_sources) > 1 else f'{stem}.gif'
+                    gif_path = _collision_free_path(output_dir, gif_name)
+                    outputs.append(_export_gif(prepared, gif_path))
+                    if prepared != clip_src:
+                        prepared.unlink(missing_ok=True)
+        elif 'gif' in modes and joined_out is not None and settings.mode != 'audio-only':
+            gif_path = _collision_free_path(output_dir, f'{joined_out.stem}.gif')
+            outputs.append(_export_gif(joined_out, gif_path))
+
+        return outputs[0]
+    finally:
+        if is_android:
+            for artifact in temp_artifacts:
+                if artifact.parent == output_dir and artifact.name.startswith('_'):
+                    artifact.unlink(missing_ok=True)
