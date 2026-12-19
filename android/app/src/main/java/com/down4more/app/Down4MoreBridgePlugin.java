@@ -45,6 +45,16 @@ public class Down4MoreBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setSystemBars(PluginCall call) {
+        String bgColor = call.getString("bgColor", "#111418");
+        boolean isDark = Boolean.TRUE.equals(call.getBoolean("dark", true));
+        if (getActivity() instanceof MainActivity main) {
+            main.applySystemBars(bgColor, isDark);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void openWebView(PluginCall call) {
         if (getActivity() == null) {
             call.reject("Activity unavailable");

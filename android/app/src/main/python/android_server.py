@@ -32,6 +32,25 @@ def _wire_ffmpeg(files_dir: str, native_lib_dir: str) -> None:
         except OSError as exc:
             print(f'[down4more] symlink failed: {exc}', file=sys.stderr)
     os.environ['DOWN4MORE_FFMPEG_BIN'] = ffmpeg_link
+    ffprobe_so = os.path.join(native_lib_dir, 'libffprobe.so')
+    if os.path.isfile(ffprobe_so):
+        ffprobe_link = os.path.join(bin_dir, 'ffprobe')
+        if os.path.lexists(ffprobe_link):
+            try:
+                if os.path.realpath(ffprobe_link) != os.path.realpath(ffprobe_so):
+                    os.unlink(ffprobe_link)
+            except OSError:
+                pass
+        if not os.path.lexists(ffprobe_link):
+            try:
+                os.symlink(ffprobe_so, ffprobe_link)
+            except OSError as exc:
+                print(f'[down4more] ffprobe symlink failed: {exc}', file=sys.stderr)
+    current_ld = os.environ.get('LD_LIBRARY_PATH', '')
+    if native_lib_dir not in current_ld.split(os.pathsep):
+        os.environ['LD_LIBRARY_PATH'] = (
+            f'{native_lib_dir}{os.pathsep}{current_ld}' if current_ld else native_lib_dir
+        )
     current_path = os.environ.get('PATH', '')
     if bin_dir not in current_path.split(os.pathsep):
         os.environ['PATH'] = f'{bin_dir}{os.pathsep}{current_path}' if current_path else bin_dir
